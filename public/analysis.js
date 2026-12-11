@@ -8,11 +8,13 @@
 //   Total cost vs gross apxUSD value: cost(t) = 1 − (1 − c(t)) / (1 + u)
 //   r(t)   = (1 − cost(t)) / (1 − d) − 1        (d = purchase discount to gross apxUSD redemption value)
 //   APY(t) = (1 + r(t))^(365 / t) − 1          (same compounding convention as the base site)
+import { feeImpliedApy, feeImpliedApr, feeImpliedLimit, feeImpliedSchedule, feeImpliedCrossing } from "./sell-math.js";
 const $ = (id) => document.getElementById(id);
-const NAVY = "#14213d", BLUE = "#2b4bb3", GRID = "#dfe3ec", MUTED = "#5b6475";
+const NAVY = "#14213d", BLUE = "#2b4bb3", GRID = "#dfe3ec", MUTED = "#5b6475", GREEN = "#1d7a46";
 const STEPS = 1200;
 
 const state = { live: null, native: null };
+let feeApyStep = 0.5;
 let chainP = null; // on-chain fee curve (fractions); drives the top-panel recommendation independently of the form
 
 // On-chain fee parameters (fallback = values read 29 Oct 2026; refreshed live below)
@@ -219,6 +221,8 @@ function render() {
     $("sFeeDaysSub").textContent = "First claim / fee floor";
   }
 
+  renderFeeApy(p);
+
   // 1. Optimal claim time vs discount
   const N = 240, ds = [], ts = [];
   for (let i = 0; i <= N; i++) { const d = p.dMin + (p.dMax - p.dMin) * (i / N); ds.push(d); ts.push(optimum(p, d).t); }
@@ -291,6 +295,106 @@ function render() {
   $("sBeAlt").textContent = pct(dAlt);
   $("sBeAltSub").textContent = `Best-case APY eq. ≥ ${trimPct(p.alt)} alternative`;
   $("cpNote").textContent = `This optimizes annualized trade return, not total profit or present value at a fixed ${trimPct(p.alt)} APR. Realizing the annualized rate requires comparable reinvestment opportunities after each claim. With only a ${trimPct(p.alt)} APR alternative, waiting the full ${+p.tMax.toFixed(1)} days maximizes total profit; its theoretical break-even discount is ${pct(dAltFull)}. Not a promised yield.`;
+}
+
+function dh(t) {
+  let d = Math.floor(t + 1e-9), h = Math.round((t - d) * 24);
+  if (h === 24) { d += 1; h = 0; }
+  return h === 0 ? `${d}d` : `${d}d ${h}h`;
+}
+
+function renderFeeApy(p) {
+  const el = $("chartFeeApy");
+  if (!el) return;
+  const escrow = p.d < 1 ? p.pos / ((1 - p.d) * (1 + p.u)) : NaN;
+  const rows = feeImpliedSchedule(p, feeApyStep, escrow);
+  const lim = feeImpliedLimit(p);
+  const midT = +((p.tMin + p.tMax) / 2).toFixed(1);
+  const midApy = feeImpliedApy(p, midT), midApr = feeImpliedApr(p, midT);
+  const startApy = feeImpliedApy(p, p.tMin), startApr = feeImpliedApr(p, p.tMin);
+
+  $("bFaStartLbl").textContent = `Earliest claim (day ${dayLbl(p.tMin)})`;
+  $("bFaStart").textContent = Number.isFinite(startApy) ? `${pct(startApy, 1)} APY` : "--";
+  $("bFaStartSub").textContent = `Fee ${trimPct(p.maxFee)} · ${dh(p.tMax - p.tMin)} left · ${pct(startApr, 1)} APR`;
+  $("bFaMidLbl").textContent = `Mid-cooldown (day ${dayLbl(midT)})`;
+  $("bFaMid").textContent = Number.isFinite(midApy) ? `${pct(midApy, 1)} APY` : "--";
+  $("bFaMidSub").textContent = `Fee ${pct(claimFee(p, midT))} · ${dh(p.tMax - midT)} left · ${pct(midApr, 1)} APR`;
+  $("bFaFloorLbl").textContent = `Approaching floor (day ${dayLbl(p.tMax)})`;
+  $("bFaFloor").textContent = Number.isFinite(lim.apy) ? `${pct(lim.apy, 1)} APY` : "--";
+  $("bFaFloorSub").textContent = `Limit as t → ${dayLbl(p.tMax)}d · ${pct(lim.apr, 1)} APR`;
+
+  const stepTxt = feeApyStep === 0.5 ? "12h" : "24h";
+  $("feeApyAxis").innerHTML = `Days since unlock started · markers every ${stepTxt} · <span class="lg lg-b">implied APY</span>${p.alt > 0 ? ` <span class="lg lg-opp">alternative APR (${trimPct(p.alt)})</span>` : ""}`;
+
+  // Table
+  $("buyFeeApyRows").innerHTML = rows.map((r) => {
+    const dayCell = r.isLimit
+      ? `Day ${dayLbl(r.t)} <small>limit t → ${dayLbl(r.t)}⁻</small><span class="tag">floor</span>`
+      : `Day ${dayLbl(r.t)} <small>${dh(r.t)}</small>`;
+    const remCell = r.isLimit ? "→ 0h" : dh(r.remaining);
+    const apxCell = Number.isFinite(r.feeSavedApx) ? num(r.feeSavedApx) : "--";
+    return `<tr class="${r.isLimit ? "lim-row" : ""}"><td>${dayCell}</td><td>${remCell}</td><td>${pct(r.claimFee, 3)}</td><td>${apxCell}</td><td class="apy-strong">${pct(r.apy, 1)}</td><td>${pct(r.apr, 1)}</td></tr>`;
+  }).join("");
+
+  // SVG chart
+  const W = el.clientWidth || 880, H = W < 520 ? 250 : 300;
+  const mg = { l: 56, r: 24, t: 26, b: 34 }, iw = W - mg.l - mg.r, ih = H - mg.t - mg.b;
+  const xs = [], ys = [];
+  for (let i = 0; i <= 240; i++) {
+    const t = p.tMin + (p.tMax - p.tMin) * (i / 240);
+    xs.push(t);
+    ys.push(feeImpliedApy(p, t));
+  }
+  const finiteYs = ys.filter(Number.isFinite);
+  const topRaw = Math.max(...finiteYs, p.alt > 0 ? p.alt : 0, 0.1);
+  const yt = niceTicks(0, topRaw * 1.15, 5);
+  const y0 = 0, y1 = Math.max(topRaw * 1.12, yt[yt.length - 1]);
+  const X = (x) => mg.l + ((x - p.tMin) / (p.tMax - p.tMin)) * iw;
+  const Y = (y) => mg.t + (1 - (Math.min(Math.max(y, y0), y1) - y0) / (y1 - y0)) * ih;
+  const path = xs.map((x, i) => `${i ? "L" : "M"}${X(x).toFixed(1)},${Y(ys[i]).toFixed(1)}`).join("");
+  const cross = p.alt > 0 ? feeImpliedCrossing(p, p.alt) : { never: true, always: false, from: null, to: null };
+
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Implied APY of paying the claim fee early">`;
+  for (const v of yt) {
+    s += `<line x1="${mg.l}" x2="${W - mg.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${GRID}"/>`;
+    s += `<text x="${mg.l - 10}" y="${Y(v) + 4}" text-anchor="end" class="tk">${pct(v, 0)}</text>`;
+  }
+  s += `<line x1="${mg.l}" x2="${W - mg.r}" y1="${mg.t + ih}" y2="${mg.t + ih}" stroke="#9aa3b5"/>`;
+  const marks = [...new Set([p.tMin, ...niceTicks(p.tMin, p.tMax, 6).filter((t) => t > p.tMin + 0.5 && t < p.tMax - 0.5), p.tMax])];
+  for (const t of marks) {
+    s += `<line x1="${X(t)}" x2="${X(t)}" y1="${mg.t + ih}" y2="${mg.t + ih + 5}" stroke="#9aa3b5"/>`;
+    s += `<text x="${X(t)}" y="${mg.t + ih + 20}" text-anchor="middle" class="tk">${dayLbl(t)}d</text>`;
+  }
+  if (!cross.never && cross.from != null && cross.to != null) {
+    s += `<rect x="${X(cross.from)}" y="${mg.t}" width="${Math.max(0, X(cross.to) - X(cross.from))}" height="${ih}" fill="rgba(29,122,70,.08)"/>`;
+    if (!cross.always) {
+      s += `<line x1="${X(cross.from)}" x2="${X(cross.from)}" y1="${mg.t}" y2="${mg.t + ih}" stroke="${GREEN}" stroke-dasharray="4 4"/>`;
+      const right = X(cross.from) < mg.l + iw * 0.72;
+      s += `<text x="${X(cross.from) + (right ? 6 : -6)}" y="${mg.t + 14}" text-anchor="${right ? "start" : "end"}" class="bl">≤ alt APR from ${dayLbl(cross.from)}d</text>`;
+    }
+  }
+  if (p.alt > 0 && p.alt <= y1) {
+    s += `<line x1="${mg.l}" x2="${W - mg.r}" y1="${Y(p.alt)}" y2="${Y(p.alt)}" stroke="${GREEN}" stroke-width="2" stroke-dasharray="6 4"/>`;
+    s += `<text x="${W - mg.r - 4}" y="${Y(p.alt) - 7}" text-anchor="end" class="bl" fill="${GREEN}">Alt APR ${trimPct(p.alt)}</text>`;
+  }
+  s += `<path d="${path}" fill="none" stroke="${BLUE}" stroke-width="3" stroke-linejoin="round"/>`;
+  for (const r of rows) {
+    const cx = X(r.t), cy = Y(r.apy);
+    const tip = `${r.isLimit ? `Limit t → ${dayLbl(r.t)}d` : `Day ${dayLbl(r.t)} (${dh(r.t)}) · ${dh(r.remaining)} left`}: fee ${pct(r.claimFee, 2)} · ${pct(r.apy, 1)} APY (${pct(r.apr, 1)} APR)`;
+    s += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.isLimit ? 4.5 : 3}" fill="${r.isLimit ? "#fff" : BLUE}" stroke="${BLUE}" stroke-width="${r.isLimit ? 2.5 : 1}"><title>${tip}</title></circle>`;
+  }
+  const anchors = [
+    { x: p.tMin, y: startApy, lbl: `${pct(startApy, 1)}`, right: true, dy: -10 },
+    { x: midT, y: midApy, lbl: `${pct(midApy, 1)}`, right: true, dy: -10 },
+    { x: p.tMax, y: lim.apy, lbl: `${pct(lim.apy, 1)}`, right: false, dy: -10 },
+  ];
+  for (const a of anchors) {
+    if (!Number.isFinite(a.y)) continue;
+    s += `<circle cx="${X(a.x).toFixed(1)}" cy="${Y(a.y).toFixed(1)}" r="5" fill="#fff" stroke="${BLUE}" stroke-width="2.5"/>`;
+    s += `<text x="${X(a.x) + (a.right ? 8 : -8)}" y="${Y(a.y) + a.dy}" text-anchor="${a.right ? "start" : "end"}" class="pl">${a.lbl}</text>`;
+  }
+  s += `</svg>`;
+  el.innerHTML = s;
 }
 
 // Early exit: profit if claiming on each day (that day's claim fee + vault fee), breakeven day
@@ -403,6 +507,13 @@ $("usePos").addEventListener("click", () => { posTouched = false; applyTopPositi
 window.addEventListener("apyx:live", () => applyTopPosition(false));
 $("useLive").addEventListener("click", () => { if (state.live) { discountTouched = false; applyLiveDiscount(); } });
 $("useNative").addEventListener("click", () => { if (Number.isFinite(state.native)) { $("pAltApr").value = state.native.toFixed(2); render(); } });
+$("buyStepToggle").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-step]");
+  if (!btn) return;
+  feeApyStep = parseFloat(btn.dataset.step) || 0.5;
+  for (const b of $("buyStepToggle").querySelectorAll("button[data-step]")) b.setAttribute("aria-pressed", String(b === btn));
+  render();
+});
 // Top-panel recommendation: live DEX discount + on-chain fee curve (not the editable form values)
 function renderAdvice() {
   const box = $("advice"); if (!box || !chainP) return;
