@@ -121,3 +121,71 @@ function bisect(g, lo, hi) {
 
 // Annualized compounding APY from two share prices `dtSeconds` apart.
 export const apyFromSharePrice = (pNow, pThen, dtSeconds) => Math.pow(pNow / pThen, (365 * 86400) / dtSeconds) - 1;
+
+// Analytical limit of the claim-fee implied APY/APR as t → tMax⁻.
+export function feeImpliedLimit(c) {
+  const span = c.tMax - c.tMin, df = c.maxFee - c.minFee;
+  if (span <= 0 || c.minFee >= 1) return { apr: NaN, apy: NaN };
+  if (df <= 0) return { apr: 0, apy: 0 };
+  const apr = ((df * c.k) / (span * (1 - c.minFee))) * 365;
+  return { apr, apy: Math.exp(apr) - 1 };
+}
+
+// Compounded annualized cost (APY) of paying claimFee(c, t) now instead of waiting (tMax − t) days for minFee.
+export function feeImpliedApy(c, t) {
+  const rem = c.tMax - t;
+  if (rem <= 1e-6) return feeImpliedLimit(c).apy;
+  const cf = claimFee(c, t);
+  if (cf >= 1) return Infinity;
+  if (cf <= c.minFee) return 0;
+  return Math.pow((1 - c.minFee) / (1 - cf), 365 / rem) - 1;
+}
+
+// Simple annualized equivalent (APR) of paying claimFee(c, t) now instead of waiting (tMax − t) days for minFee.
+export function feeImpliedApr(c, t) {
+  const rem = c.tMax - t;
+  if (rem <= 1e-6) return feeImpliedLimit(c).apr;
+  const cf = claimFee(c, t);
+  if (cf >= 1) return Infinity;
+  if (cf <= c.minFee) return 0;
+  return ((cf - c.minFee) / (1 - cf)) * (365 / rem);
+}
+
+// Discrete schedule of implied APY/APR from tMin to tMax in steps of `stepDays` (0.5 = 12h, 1 = 24h), plus the tMax limit row.
+export function feeImpliedSchedule(c, stepDays = 0.5, escrow = NaN) {
+  const rows = [];
+  const step = stepDays > 0 ? stepDays : 0.5;
+  for (let i = 0; ; i++) {
+    const t = +(c.tMin + i * step).toFixed(6);
+    if (t >= c.tMax - 1e-6) break;
+    const cf = claimFee(c, t), saved = cf - c.minFee;
+    rows.push({
+      t,
+      remaining: c.tMax - t,
+      claimFee: cf,
+      feeSavedPct: saved,
+      feeSavedApx: Number.isFinite(escrow) ? escrow * saved : NaN,
+      apy: feeImpliedApy(c, t),
+      apr: feeImpliedApr(c, t),
+      isLimit: false,
+    });
+  }
+  const lim = feeImpliedLimit(c);
+  rows.push({
+    t: c.tMax,
+    remaining: 0,
+    claimFee: c.minFee,
+    feeSavedPct: 0,
+    feeSavedApx: Number.isFinite(escrow) ? 0 : NaN,
+    apy: lim.apy,
+    apr: lim.apr,
+    isLimit: true,
+  });
+  return rows;
+}
+
+// Days where claiming early costs <= `targetApy` (i.e. deploying capital at `targetApy` beats waiting until tMax).
+export function feeImpliedCrossing(c, targetApy, step = 0.01) {
+  if (!Number.isFinite(targetApy)) return crossing(null, c, step);
+  return crossing((t) => feeImpliedApy(c, t) - targetApy, c, step);
+}

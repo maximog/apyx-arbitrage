@@ -7,6 +7,7 @@ Fee model, verified against the on-chain source (Sourcify/Etherscan) and read li
   Claim fee `c(t) = maxFee − (maxFee − minFee) · tHat^k`, `tHat = (t − minDuration)/(maxDuration − minDuration)` (clamped; fee charged on escrowed assets, rounded up to the wei).
 - apyUSD vault `0x38EEb52F0771140d10c4E9A9a72349A329Fe8a6A` → `unlockingFee()` = 0.1%, taken upfront: escrow = gross / (1 + u).
 - Total cost vs gross apxUSD value: `cost(t) = 1 − (1 − c(t)) / (1 + u)` → 2.60% (day 3), 2.10% (5), 1.31% (10), 0.67% (15), 0.10% (20).
+- Implied APY of paying the claim fee early (shown in both Buy and Sell tabs, with 12h / 24h schedule toggle): annualized hurdle rate `(1 − minFee) / (1 − c(t))` compounded over `tMax − t` remaining days (`feeImpliedApy`), plus analytical `t → tMax⁻` limit (`feeImpliedLimit`).
 
 trade return r(t) = (1 − cost(t)) / (1 − discount) − 1; APY eq. = (1 + r)^(365/t) − 1. Optimizes annualized return, not total profit. Not financial advice.
 

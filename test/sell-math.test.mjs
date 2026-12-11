@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_CURVE as C, claimFee, unlockFeeCost, lostYield, unlockCost, dexCost, priceImpact, schedule, optimalDay, breakeven, apyFromSharePrice, dexWithYield, unlockVsDexReinvested, breakevenReinvested, firstColTags, dexEquivalentCost } from "../public/sell-math.js";
+import { DEFAULT_CURVE as C, claimFee, unlockFeeCost, lostYield, unlockCost, dexCost, priceImpact, schedule, optimalDay, breakeven, apyFromSharePrice, dexWithYield, unlockVsDexReinvested, breakevenReinvested, firstColTags, dexEquivalentCost, feeImpliedApy, feeImpliedApr, feeImpliedLimit, feeImpliedSchedule, feeImpliedCrossing } from "../public/sell-math.js";
 
 const near = (a, b, eps = 1e-10) => assert.ok(Math.abs(a - b) < eps, `${a} ≉ ${b}`);
 const u = 0.001;
@@ -146,4 +146,64 @@ test("chart DEX threshold crosses the unlock-total curve exactly at the unlock-a
     near(unlockCost(C, u, apy, b.from), dexEquivalentCost(apy, opp, dex, b.from), 1e-9);
   }
   near(dexEquivalentCost(0.14, 0.14, dex, 0), dex);
+});
+
+test("implied APY and APR of paying the claim fee early vs waiting until fee floor", () => {
+  // Day 3 (17d remaining, 2.5% fee): (1 / 0.975)^(365/17) - 1 ≈ 72.18% APY, APR ≈ 55.08%
+  near(feeImpliedApy(C, 3), Math.pow(1 / 0.975, 365 / 17) - 1);
+  near(feeImpliedApr(C, 3), (0.025 / 0.975) * (365 / 17));
+  assert.ok(Math.abs(feeImpliedApy(C, 3) - 0.7218) < 0.001);
+  assert.ok(Math.abs(feeImpliedApr(C, 3) - 0.5508) < 0.001);
+  // Day 10 and day 19.5 (12h left)
+  assert.ok(Math.abs(feeImpliedApy(C, 10) - 0.5620) < 0.001);
+  assert.ok(Math.abs(feeImpliedApy(C, 19.5) - 0.4981) < 0.001);
+  // Fundamental compounding identity: (1 - c(t)) * (1 + apy)^((tMax - t)/365) === 1 - minFee
+  for (const t of [3, 3.5, 5, 10, 15, 19.5]) {
+    const apy = feeImpliedApy(C, t);
+    near((1 - claimFee(C, t)) * Math.pow(1 + apy, (C.tMax - t) / 365), 1 - C.minFee, 1e-12);
+  }
+});
+
+test("implied APY analytical limit at t -> tMax matches numerical limit across curves", () => {
+  for (const curve of [C, { ...C, k: 1 }, { ...C, k: 2 }, { ...C, minFee: 0.005, k: 0.75 }]) {
+    const lim = feeImpliedLimit(curve);
+    const eps = 1e-4;
+    near(feeImpliedApy(curve, curve.tMax - eps), lim.apy, 1e-3);
+    near(feeImpliedApr(curve, curve.tMax - eps), lim.apr, 1e-3);
+    near(feeImpliedApy(curve, curve.tMax), lim.apy, 1e-12);
+  }
+  const zeroCurve = { ...C, maxFee: 0.005, minFee: 0.005 };
+  assert.deepEqual(feeImpliedLimit(zeroCurve), { apr: 0, apy: 0 });
+  assert.equal(feeImpliedApy(zeroCurve, 10), 0);
+  assert.equal(feeImpliedApr(zeroCurve, 10), 0);
+});
+
+test("implied APY 12h and 24h schedules and feeSavedApx", () => {
+  const s12 = feeImpliedSchedule(C, 0.5, 10000);
+  assert.equal(s12.length, 35); // days 3.0..19.5 (34 rows) + limit row 20.0
+  assert.equal(s12[0].t, 3);
+  assert.equal(s12[1].t, 3.5);
+  assert.equal(s12[1].remaining, 16.5);
+  near(s12[0].feeSavedApx, 250);
+  assert.equal(s12.at(-1).t, 20);
+  assert.equal(s12.at(-1).isLimit, true);
+  assert.equal(s12.at(-1).feeSavedApx, 0);
+
+  const s24 = feeImpliedSchedule(C, 1, 10000);
+  assert.equal(s24.length, 18); // days 3..19 (17 rows) + limit row 20
+  assert.equal(s24[0].t, 3);
+  assert.equal(s24[1].t, 4);
+  assert.equal(s24.at(-1).t, 20);
+  assert.equal(s24.at(-1).isLimit, true);
+});
+
+test("feeImpliedCrossing finds where target APY beats waiting for fee floor", () => {
+  assert.equal(feeImpliedCrossing(C, 0.14).never, true);
+  assert.equal(feeImpliedCrossing(C, 0.80).always, true);
+  const c60 = feeImpliedCrossing(C, 0.60);
+  assert.equal(c60.never, false);
+  assert.equal(c60.always, false);
+  assert.ok(c60.from > 6 && c60.from < 7.5);
+  near(feeImpliedApy(C, c60.from), 0.60, 1e-8);
+  assert.equal(c60.to, 20);
 });

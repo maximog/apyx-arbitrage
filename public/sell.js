@@ -1,5 +1,5 @@
 // "Sell apyUSD" tab: cost of exiting apyUSD → apxUSD on a DEX now vs unlocking and claiming on day 3..20.
-import { DEFAULT_CURVE, DEFAULT_VAULT_FEE, unlockFeeCost, unlockCost, dexCost, priceImpact, schedule, optimalDay, breakevenReinvested, dexEquivalentCost, firstColTags, unlockVsDexReinvested, dexWithYield, apyFromSharePrice } from "./sell-math.js";
+import { DEFAULT_CURVE, DEFAULT_VAULT_FEE, claimFee, unlockFeeCost, unlockCost, dexCost, priceImpact, schedule, optimalDay, breakevenReinvested, dexEquivalentCost, firstColTags, unlockVsDexReinvested, dexWithYield, apyFromSharePrice, feeImpliedApy, feeImpliedApr, feeImpliedLimit, feeImpliedSchedule, feeImpliedCrossing } from "./sell-math.js";
 
 const $ = (id) => document.getElementById(id);
 const APX = "0x98A878b1Cd98131B271883B390f68D2c90674665";
@@ -17,7 +17,7 @@ const REFRESH_MS = 30_000, DEBOUNCE_MS = 400, CHAIN_TTL_MS = 60_000, APY_TTL_MS 
 const SPOT_SIZE = 100; // apyUSD used for the reference (spot) quote
 const APY_WINDOW_S = 7 * 86400;
 const UNLOCK_GAS = 370_000; // measured on-chain: vault unlock request ≈ 250k + receipt claim ≈ 110–120k
-const NAVY = "#14213d", BLUE = "#2b4bb3", GRID = "#dfe3ec", MUTED = "#5b6475", RED = "#b4232c";
+const NAVY = "#14213d", BLUE = "#2b4bb3", GRID = "#dfe3ec", MUTED = "#5b6475", RED = "#b4232c", GREEN = "#1d7a46";
 
 const wad = (n) => "0x" + (BigInt(Math.round(n)) * 10n ** 18n).toString(16).padStart(64, "0");
 const toUnits = (amount) => {
@@ -123,7 +123,7 @@ async function loadDex(amount) {
 }
 
 // ---------- state ----------
-const state = { amount: 10000, chain: null, apy: null, dex: null, updated: null, error: null, dexTouched: false, apyTouched: false, oppTouched: false };
+const state = { amount: 10000, chain: null, apy: null, dex: null, updated: null, error: null, dexTouched: false, apyTouched: false, oppTouched: false, feeApyStep: 0.5 };
 let reqId = 0, loading = false, started = false;
 
 function readAmount() {
@@ -269,6 +269,7 @@ function render() {
 
   renderTable(m);
   renderChart(m);
+  renderFeeApy(m);
 }
 
 
@@ -340,6 +341,124 @@ function renderChart(m) {
   el.innerHTML = s;
 }
 
+function dh(t) {
+  let d = Math.floor(t + 1e-9), h = Math.round((t - d) * 24);
+  if (h === 24) { d += 1; h = 0; }
+  return h === 0 ? `${d}d` : `${d}d ${h}h`;
+}
+
+function renderFeeApy(m) {
+  const c = m.curve;
+  const escrow = Number.isFinite(m.value) ? m.value / (1 + m.u) : NaN;
+  const rows = feeImpliedSchedule(c, state.feeApyStep, escrow);
+  const lim = feeImpliedLimit(c);
+  const startApy = feeImpliedApy(c, c.tMin), startApr = feeImpliedApr(c, c.tMin);
+  const hasOpp = Number.isFinite(m.opp);
+  const opp = m.oppEff;
+  const cross = hasOpp ? feeImpliedCrossing(c, opp) : { never: true, always: false, from: null, to: null };
+
+  $("sFaStartLbl").textContent = `Earliest claim (day ${dayStr(c.tMin)})`;
+  $("sFaStart").textContent = Number.isFinite(startApy) ? `${pct(startApy, 1)} APY` : "--";
+  $("sFaStartSub").textContent = `Fee ${pct(c.maxFee)} · ${dh(c.tMax - c.tMin)} left · ${pct(startApr, 1)} APR`;
+  $("sFaFloorLbl").textContent = `Approaching floor (day ${dayStr(c.tMax)})`;
+  $("sFaFloor").textContent = Number.isFinite(lim.apy) ? `${pct(lim.apy, 1)} APY` : "--";
+  $("sFaFloorSub").textContent = `Limit as t → ${dayStr(c.tMax)}d · ${pct(lim.apr, 1)} APR`;
+
+  if (!hasOpp) {
+    $("sFaOpp").textContent = "--";
+    $("sFaOppSub").textContent = "Loading Opportunity yield…";
+  } else if (cross.never) {
+    $("sFaOpp").textContent = `Wait to day ${dayStr(c.tMax)}`;
+    $("sFaOppSub").textContent = `Every claim day costs ≥ ${pct(lim.apy, 1)} APY vs ${pct(opp, 1)} opp. yield`;
+  } else if (cross.always) {
+    $("sFaOpp").textContent = `Claim on day ${dayStr(c.tMin)}`;
+    $("sFaOppSub").textContent = `Opp. yield (${pct(opp, 1)}) beats fee on every claim day`;
+  } else {
+    $("sFaOpp").textContent = `Claim from day ${dayStr(cross.from)}`;
+    $("sFaOppSub").textContent = `Fee cost drops below ${pct(opp, 1)} opp. yield${cross.to < c.tMax - 1e-6 ? ` until day ${dayStr(cross.to)}` : ""}`;
+  }
+
+  const stepTxt = state.feeApyStep === 0.5 ? "12h" : "24h";
+  $("sFeeApyAxis").innerHTML = `Claim day after unlock · markers every ${stepTxt} · <span class="lg lg-b">implied APY</span>${hasOpp ? ` <span class="lg lg-opp">opportunity yield (${pct(opp, 1)})</span>` : ""}`;
+
+  $("sFeeApyRows").innerHTML = rows.map((r) => {
+    const dayCell = r.isLimit
+      ? `Day ${dayStr(r.t)} <small>limit t → ${dayStr(r.t)}⁻</small><span class="tag">floor</span>`
+      : `Day ${dayStr(r.t)} <small>${dh(r.t)}</small>`;
+    const remCell = r.isLimit ? "→ 0h" : dh(r.remaining);
+    const apxCell = Number.isFinite(r.feeSavedApx) ? num(r.feeSavedApx) : "--";
+    let vsCell = "--", cls = r.isLimit ? "lim-row" : "";
+    if (hasOpp && Number.isFinite(r.apy)) {
+      const diff = r.apy - opp;
+      const wait = diff > 1e-6;
+      cls = `${cls} ${wait ? "loss" : "gain"}`.trim();
+      vsCell = `${wait ? "+" : "−"}${pct(Math.abs(diff), 1)}<small>${wait ? "costlier · wait" : "cheaper · claim"}</small>`;
+    }
+    return `<tr class="${cls}"><td>${dayCell}</td><td>${remCell}</td><td>${pct(r.claimFee, 3)}</td><td>${apxCell}</td><td class="apy-strong">${pct(r.apy, 1)}</td><td>${pct(r.apr, 1)}</td><td class="v">${vsCell}</td></tr>`;
+  }).join("");
+
+  const el = $("sFeeApyChart");
+  if (!el || el.offsetParent === null) return;
+  const W = el.clientWidth || 880, H = W < 520 ? 250 : 300;
+  const mg = { l: 54, r: 20, t: 24, b: 34 }, iw = W - mg.l - mg.r, ih = H - mg.t - mg.b;
+  const xs = [], ys = [];
+  for (let i = 0; i <= 240; i++) {
+    const t = c.tMin + (c.tMax - c.tMin) * (i / 240);
+    xs.push(t);
+    ys.push(feeImpliedApy(c, t));
+  }
+  const finiteYs = ys.filter(Number.isFinite);
+  const topRaw = Math.max(...finiteYs, hasOpp && opp > 0 ? opp : 0, 0.1);
+  const yt = niceTicks(0, topRaw * 1.15, 5);
+  const y0 = 0, y1 = Math.max(topRaw * 1.12, yt.at(-1));
+  const X = (x) => mg.l + ((x - c.tMin) / (c.tMax - c.tMin)) * iw;
+  const Y = (y) => mg.t + (1 - (Math.min(Math.max(y, y0), y1) - y0) / (y1 - y0)) * ih;
+  const path = xs.map((x, i) => `${i ? "L" : "M"}${X(x).toFixed(1)},${Y(ys[i]).toFixed(1)}`).join("");
+
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Implied APY of paying the claim fee early">`;
+  for (const v of yt) {
+    s += `<line x1="${mg.l}" x2="${W - mg.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${GRID}"/>`;
+    s += `<text x="${mg.l - 8}" y="${Y(v) + 4}" text-anchor="end" class="tk">${pct(v, 0)}</text>`;
+  }
+  s += `<line x1="${mg.l}" x2="${W - mg.r}" y1="${mg.t + ih}" y2="${mg.t + ih}" stroke="#9aa3b5"/>`;
+  const step = W < 520 ? 3 : 1;
+  for (let t = Math.ceil(c.tMin); t <= c.tMax; t += 1) {
+    s += `<line x1="${X(t)}" x2="${X(t)}" y1="${mg.t + ih}" y2="${mg.t + ih + 4}" stroke="#9aa3b5"/>`;
+    if ((t - Math.ceil(c.tMin)) % step === 0 || t === Math.floor(c.tMax)) s += `<text x="${X(t)}" y="${mg.t + ih + 19}" text-anchor="middle" class="tk">${t}</text>`;
+  }
+  if (hasOpp && !cross.never && cross.from != null && cross.to != null) {
+    s += `<rect x="${X(cross.from)}" y="${mg.t}" width="${Math.max(0, X(cross.to) - X(cross.from))}" height="${ih}" fill="rgba(29,122,70,.08)"/>`;
+    if (!cross.always) {
+      s += `<line x1="${X(cross.from)}" x2="${X(cross.from)}" y1="${mg.t}" y2="${mg.t + ih}" stroke="${GREEN}" stroke-dasharray="4 4"/>`;
+      const right = X(cross.from) < mg.l + iw * 0.72;
+      s += `<text x="${X(cross.from) + (right ? 6 : -6)}" y="${mg.t + 12}" text-anchor="${right ? "start" : "end"}" class="bl">claim from day ${dayStr(cross.from)}</text>`;
+    }
+  }
+  if (hasOpp && opp > 0 && opp <= y1) {
+    s += `<line x1="${mg.l}" x2="${W - mg.r}" y1="${Y(opp)}" y2="${Y(opp)}" stroke="${GREEN}" stroke-width="2" stroke-dasharray="6 4"/>`;
+    s += `<text x="${W - mg.r - 4}" y="${Y(opp) - 7}" text-anchor="end" class="bl" fill="${GREEN}">Opp. yield ${pct(opp, 1)}</text>`;
+  }
+  s += `<path d="${path}" fill="none" stroke="${BLUE}" stroke-width="3" stroke-linejoin="round"/>`;
+  for (const r of rows) {
+    const cx = X(r.t), cy = Y(r.apy);
+    const tip = `${r.isLimit ? `Limit t → ${dayStr(r.t)}d` : `Day ${dayStr(r.t)} (${dh(r.t)}) · ${dh(r.remaining)} left`}: fee ${pct(r.claimFee, 2)} · ${pct(r.apy, 1)} APY (${pct(r.apr, 1)} APR)`;
+    s += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.isLimit ? 4.5 : 3}" fill="${r.isLimit ? "#fff" : BLUE}" stroke="${BLUE}" stroke-width="${r.isLimit ? 2.5 : 1}"><title>${tip}</title></circle>`;
+  }
+  const midT = (c.tMin + c.tMax) / 2, midApy = feeImpliedApy(c, midT);
+  const anchors = [
+    { x: c.tMin, y: startApy, lbl: `${pct(startApy, 1)}`, right: true, dy: -10 },
+    { x: midT, y: midApy, lbl: `${pct(midApy, 1)}`, right: true, dy: -10 },
+    { x: c.tMax, y: lim.apy, lbl: `${pct(lim.apy, 1)}`, right: false, dy: -10 },
+  ];
+  for (const a of anchors) {
+    if (!Number.isFinite(a.y)) continue;
+    s += `<circle cx="${X(a.x).toFixed(1)}" cy="${Y(a.y).toFixed(1)}" r="5" fill="#fff" stroke="${BLUE}" stroke-width="2.5"/>`;
+    s += `<text x="${X(a.x) + (a.right ? 8 : -8)}" y="${Y(a.y) + a.dy}" text-anchor="${a.right ? "start" : "end"}" class="pl">${a.lbl}</text>`;
+  }
+  s += `</svg>`;
+  el.innerHTML = s;
+}
+
 // ---------- tabs ----------
 function activate(tabId, push) {
   for (const t of document.querySelectorAll(".tab")) {
@@ -378,6 +497,13 @@ $("sUseDex").addEventListener("click", () => { state.dexTouched = false; render(
 $("sUseApy").addEventListener("click", () => { state.apyTouched = false; render(); });
 $("sOppInput").addEventListener("input", () => { state.oppTouched = true; render(); });
 $("sUseOpp").addEventListener("click", () => { state.oppTouched = false; render(); });
+$("sellStepToggle").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-step]");
+  if (!btn) return;
+  state.feeApyStep = parseFloat(btn.dataset.step) || 0.5;
+  for (const b of $("sellStepToggle").querySelectorAll("button[data-step]")) b.setAttribute("aria-pressed", String(b === btn));
+  render();
+});
 let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (!$("paneSell").hidden) render(); }, 120); });
 setInterval(() => { if (sellVisible() && !loading) refresh(); }, REFRESH_MS);
 document.addEventListener("visibilitychange", () => { if (sellVisible() && state.updated && Date.now() - state.updated.getTime() > REFRESH_MS) refresh(); });
