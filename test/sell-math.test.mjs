@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_CURVE as C, claimFee, unlockFeeCost, lostYield, unlockCost, dexCost, priceImpact, schedule, optimalDay, breakeven, apyFromSharePrice, dexWithYield, unlockVsDexReinvested, breakevenReinvested, firstColTags, dexEquivalentCost, feeImpliedApy, feeImpliedApr, feeImpliedLimit, feeImpliedSchedule, feeImpliedCrossing, pickBestBuyChain, pickBestSellChain } from "../public/sell-math.js";
 import { toSolUnits } from "../public/solana.js";
+import { toMonadUnits } from "../public/monad.js";
 
 const near = (a, b, eps = 1e-10) => assert.ok(Math.abs(a - b) < eps, `${a} ≉ ${b}`);
 const u = 0.001;
@@ -277,4 +278,50 @@ test("toSolUnits converts 6-decimal amounts cleanly and rejects invalid inputs",
   assert.throws(() => toSolUnits("-5"));
   assert.throws(() => toSolUnits("abc"));
   assert.throws(() => toSolUnits(""));
+});
+
+test("pickBestBuyChain and pickBestSellChain support 3 chains (Ethereum, Solana, Monad)", () => {
+  const eth = { chain: "ethereum", price: 1.457, isFallback: false };
+  const sol = { chain: "solana", price: 1.452, isFallback: false };
+  const monBestBuy = { chain: "monad", price: 1.439, isFallback: false };
+  const buyMon = pickBestBuyChain([eth, sol, monBestBuy]);
+  assert.equal(buyMon.bestChain, "monad");
+  assert.equal(buyMon.other.chain, "solana");
+  assert.equal(buyMon.chains.ethereum.price, 1.457);
+  assert.equal(buyMon.chains.solana.price, 1.452);
+  assert.equal(buyMon.chains.monad.price, 1.439);
+
+  // Illiquid Monad loses to Solana on Buy and Ethereum on Sell
+  const monIlliquidBuy = { chain: "monad", price: 10082.38, isFallback: false };
+  const buySol = pickBestBuyChain([eth, sol, monIlliquidBuy]);
+  assert.equal(buySol.bestChain, "solana");
+  assert.equal(buySol.monad.price, 10082.38);
+
+  const monBestSell = { chain: "monad", price: 1.465, isFallback: false };
+  assert.equal(pickBestSellChain([eth, sol, monBestSell]).bestChain, "monad");
+
+  const monIlliquidSell = { chain: "monad", price: 0.00867, isFallback: false };
+  const sellEth = pickBestSellChain([eth, sol, monIlliquidSell]);
+  assert.equal(sellEth.bestChain, "ethereum");
+  assert.equal(sellEth.other.chain, "solana");
+
+  // Live quote on any chain beats spot fallback on another
+  const monSpot = { chain: "monad", price: 1.40, isFallback: true };
+  assert.equal(pickBestBuyChain([eth, sol, monSpot]).bestChain, "solana");
+
+  // Tie across all 3 preserves order (Ethereum first)
+  const tieSol = { chain: "solana", price: 1.457, isFallback: false };
+  const tieMon = { chain: "monad", price: 1.457, isFallback: false };
+  assert.equal(pickBestBuyChain([eth, tieSol, tieMon]).bestChain, "ethereum");
+});
+
+test("toMonadUnits converts 18-decimal amounts cleanly and rejects invalid inputs", () => {
+  assert.equal(toMonadUnits(10000), "10000000000000000000000");
+  assert.equal(toMonadUnits("10,532.5"), "10532500000000000000000");
+  assert.equal(toMonadUnits("1." + "1".repeat(20)), "1" + "1".repeat(18));
+  assert.equal(toMonadUnits("1e3"), "1000000000000000000000");
+  assert.throws(() => toMonadUnits("0"));
+  assert.throws(() => toMonadUnits("-1"));
+  assert.throws(() => toMonadUnits("bad"));
+  assert.throws(() => toMonadUnits(""));
 });

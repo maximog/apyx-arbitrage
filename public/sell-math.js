@@ -194,48 +194,52 @@ function isValidChainQuote(entry) {
   return Boolean(entry && Number.isFinite(entry.price) && entry.price > 0);
 }
 
-function pickBestChain(eth, sol, isBetter) {
-  const eOk = isValidChainQuote(eth);
-  const sOk = isValidChainQuote(sol);
-  if (!eOk && !sOk) return null;
+function pickBestChain(entriesArg, isBetter) {
+  const entries = (Array.isArray(entriesArg[0]) ? entriesArg[0] : entriesArg).filter(isValidChainQuote);
+  if (!entries.length) return null;
 
-  let best;
-  let other;
-  if (eOk && sOk) {
-    // Prefer live size-aware aggregator quotes over spot fallbacks so a zero-impact spot price doesn't override a sized quote.
-    const eLive = !eth.isFallback;
-    const sLive = !sol.isFallback;
-    if (eLive !== sLive) {
-      best = eLive ? eth : sol;
-      other = eLive ? sol : eth;
-    } else if (isBetter(sol.price, eth.price)) {
-      best = sol;
-      other = eth;
-    } else {
-      // Ties default to Ethereum.
-      best = eth;
-      other = sol;
+  // Prefer live size-aware aggregator quotes over spot fallbacks so a zero-impact spot price doesn't override a sized quote.
+  const live = entries.filter((entry) => !entry.isFallback);
+  const pool = live.length ? live : entries;
+
+  let best = pool[0];
+  for (let i = 1; i < pool.length; i++) {
+    if (isBetter(pool[i].price, best.price)) best = pool[i];
+  }
+
+  const runnersUp = entries.filter((entry) => entry !== best);
+  let other = null;
+  if (runnersUp.length) {
+    const liveRunners = runnersUp.filter((entry) => !entry.isFallback);
+    const rPool = liveRunners.length ? liveRunners : runnersUp;
+    other = rPool[0];
+    for (let i = 1; i < rPool.length; i++) {
+      if (isBetter(rPool[i].price, other.price)) other = rPool[i];
     }
-  } else {
-    best = eOk ? eth : sol;
-    other = null;
+  }
+
+  const chains = { ethereum: null, solana: null, monad: null };
+  for (const entry of entries) {
+    if (entry.chain) chains[entry.chain] = entry;
   }
 
   return {
     best,
     other,
     bestChain: best.chain,
-    eth: eOk ? eth : null,
-    sol: sOk ? sol : null,
+    chains,
+    eth: chains.ethereum,
+    sol: chains.solana,
+    monad: chains.monad,
   };
 }
 
 // Buy apyUSD: lower price (apxUSD per apyUSD) gives a larger discount and more apyUSD out.
-export function pickBestBuyChain(eth, sol) {
-  return pickBestChain(eth, sol, (solPrice, ethPrice) => solPrice < ethPrice);
+export function pickBestBuyChain(...entries) {
+  return pickBestChain(entries, (candPrice, bestPrice) => candPrice < bestPrice);
 }
 
 // Sell apyUSD: higher price (apxUSD per apyUSD) gives a lower exit discount and more apxUSD out.
-export function pickBestSellChain(eth, sol) {
-  return pickBestChain(eth, sol, (solPrice, ethPrice) => solPrice > ethPrice);
+export function pickBestSellChain(...entries) {
+  return pickBestChain(entries, (candPrice, bestPrice) => candPrice > bestPrice);
 }
