@@ -1,5 +1,6 @@
 // "Sell apyUSD" tab: cost of exiting apyUSD → apxUSD on a DEX now vs unlocking and claiming on day 3..20.
-import { DEFAULT_CURVE, DEFAULT_VAULT_FEE, claimFee, unlockFeeCost, unlockCost, dexCost, priceImpact, schedule, optimalDay, breakevenReinvested, dexEquivalentCost, firstColTags, unlockVsDexReinvested, dexWithYield, apyFromSharePrice, feeImpliedApy, feeImpliedApr, feeImpliedLimit, feeImpliedSchedule, feeImpliedCrossing } from "./sell-math.js";
+import { DEFAULT_CURVE, DEFAULT_VAULT_FEE, claimFee, unlockFeeCost, unlockCost, dexCost, priceImpact, schedule, optimalDay, breakevenReinvested, dexEquivalentCost, firstColTags, unlockVsDexReinvested, dexWithYield, apyFromSharePrice, feeImpliedApy, feeImpliedApr, feeImpliedLimit, feeImpliedSchedule, feeImpliedCrossing, pickBestSellChain } from "./sell-math.js";
+import { fetchSolanaSellQuote } from "./solana.js";
 
 const $ = (id) => document.getElementById(id);
 const APX = "0x98A878b1Cd98131B271883B390f68D2c90674665";
@@ -111,15 +112,66 @@ async function dexScreenerSpot() {
   return { price, dex: p.dexId, liq: p.liquidity?.usd };
 }
 
-async function loadDex(amount) {
+async function loadEthereumDex(amount) {
   try {
     const [size, spot] = await Promise.all([kyberQuote(amount), amount > SPOT_SIZE ? kyberQuote(SPOT_SIZE) : null]);
     const ref = spot || size;
-    return { source: "KyberSwap", out: size.out, price: size.price, spot: ref.price, spotNote: `KyberSwap ${Math.min(amount, SPOT_SIZE)} apyUSD quote`, impact: priceImpact(size.price, ref.price), gasUsd: size.gasUsd, gasPrice: size.gasPrice, ethUsd: size.ethUsd };
+    return {
+      chain: "ethereum",
+      chainLabel: "Ethereum",
+      shortLabel: "ETH",
+      source: "KyberSwap",
+      out: size.out,
+      price: size.price,
+      spot: ref.price,
+      spotNote: `KyberSwap ${Math.min(amount, SPOT_SIZE)} apyUSD quote`,
+      impact: priceImpact(size.price, ref.price),
+      gasUsd: size.gasUsd,
+      gasPrice: size.gasPrice,
+      ethUsd: size.ethUsd,
+      gasNote: "KyberSwap estimate",
+      isFallback: false,
+    };
   } catch (e) {
     const s = await dexScreenerSpot();
-    return { source: `DexScreener (${s.dex})`, out: amount * s.price, price: s.price, spot: s.price, spotNote: "DexScreener pool price", impact: NaN, gasUsd: NaN, fallback: e.message };
+    return {
+      chain: "ethereum",
+      chainLabel: "Ethereum",
+      shortLabel: "ETH",
+      source: `DexScreener (${s.dex})`,
+      out: amount * s.price,
+      price: s.price,
+      spot: s.price,
+      spotNote: "DexScreener pool price",
+      impact: NaN,
+      gasUsd: NaN,
+      gasNote: "n/a",
+      fallback: e.message,
+      isFallback: true,
+    };
   }
+}
+
+async function loadDex(amount) {
+  const [ethR, solR] = await Promise.allSettled([
+    loadEthereumDex(amount),
+    fetchSolanaSellQuote(amount, SPOT_SIZE),
+  ]);
+  const eth = ethR.status === "fulfilled" ? ethR.value : null;
+  const sol = solR.status === "fulfilled" ? solR.value : null;
+  const picked = pickBestSellChain(eth, sol);
+  if (!picked) {
+    const msgs = [ethR, solR]
+      .filter((r) => r.status === "rejected")
+      .map((r) => r.reason?.message || String(r.reason));
+    throw new Error(msgs.join(" · ") || "DEX quotes unavailable");
+  }
+  return {
+    ...picked.best,
+    chains: { ethereum: eth, solana: sol },
+    ethGasPrice: eth?.gasPrice ?? NaN,
+    ethUsd: eth?.ethUsd ?? NaN,
+  };
 }
 
 // ---------- state ----------
@@ -165,7 +217,7 @@ function model() {
   const apy = state.apyTouched && Number.isFinite(inApy) ? inApy / 100 : liveApy;
   const gasOn = $("sGasToggle").checked;
   const dexGas = d && Number.isFinite(d.gasUsd) ? d.gasUsd : NaN;
-  const unlockGas = d && Number.isFinite(d.gasPrice) && Number.isFinite(d.ethUsd) ? (UNLOCK_GAS * d.gasPrice / 1e18) * d.ethUsd : NaN;
+  const unlockGas = d && Number.isFinite(d.ethGasPrice) && Number.isFinite(d.ethUsd) ? (UNLOCK_GAS * d.ethGasPrice / 1e18) * d.ethUsd : NaN;
   const gasDex = gasOn && Number.isFinite(dexGas) && value > 0 ? dexGas / value : 0;
   const gasUnlock = gasOn && Number.isFinite(unlockGas) && value > 0 ? unlockGas / value : 0;
   const dex = Number.isFinite(dexBase) ? dexBase + gasDex : NaN;
@@ -192,6 +244,48 @@ function model() {
 // ---------- render ----------
 function setHint(id, live) { const h = $(id); h.textContent = live ? "live" : "manual"; h.classList.toggle("off", !live); }
 
+function renderSellChainCard(entry, bestEntry, amount, gross, cardId, badgeId, discId, priceId, subId) {
+  const card = $(cardId), badge = $(badgeId), discEl = $(discId), priceEl = $(priceId), subEl = $(subId);
+  if (!entry) {
+    card.classList.remove("best");
+    card.classList.add("unavailable");
+    badge.className = "chain-badge err";
+    badge.textContent = "Unavailable";
+    discEl.textContent = "--";
+    discEl.classList.remove("positive", "negative");
+    priceEl.textContent = "--";
+    subEl.textContent = "Quote unavailable";
+    return;
+  }
+
+  const isBest = bestEntry && entry.chain === bestEntry.chain;
+  const entryCost = Number.isFinite(gross) ? dexCost(entry.out, amount, gross) : NaN;
+  const bestCost = bestEntry && Number.isFinite(gross) ? dexCost(bestEntry.out, amount, gross) : NaN;
+  card.classList.toggle("best", Boolean(isBest));
+  card.classList.remove("unavailable");
+
+  if (isBest) {
+    badge.className = "chain-badge best";
+    badge.textContent = entry.isFallback ? "Best · Spot" : "Best";
+  } else if (entry.isFallback && !bestEntry?.isFallback) {
+    badge.className = "chain-badge spot";
+    badge.textContent = "Spot";
+  } else if (Number.isFinite(entryCost) && Number.isFinite(bestCost)) {
+    const diffPts = (entryCost - bestCost) * 100;
+    badge.className = "chain-badge diff";
+    badge.textContent = `${diffPts >= 0 ? "+" : "−"}${Math.abs(diffPts).toFixed(2)}%`;
+  } else {
+    badge.className = "chain-badge";
+    badge.textContent = "--";
+  }
+
+  discEl.textContent = pct(entryCost, 3);
+  discEl.classList.toggle("positive", Number.isFinite(entryCost) && entryCost <= 0);
+  discEl.classList.toggle("negative", Number.isFinite(entryCost) && entryCost > 0);
+  priceEl.textContent = `${entry.price.toFixed(5)} apxUSD/apyUSD`;
+  subEl.textContent = `${num(entry.out)} apxUSD · ${entry.source}`;
+}
+
 function render() {
   const m = model();
   const ch = state.chain, d = m.d;
@@ -207,9 +301,10 @@ function render() {
   $("sUseOpp").disabled = !state.oppTouched || !Number.isFinite(m.apy); $("sOppLive").textContent = Number.isFinite(m.apy) ? pct(m.apy) : "--";
   $("sDyHead").title = `apxUSD received on the DEX now, left earning the opportunity-cost yield (${Number.isFinite(m.opp) ? pct(m.opp) : "--"}${m.oppManual ? ", manual" : ", = apyUSD APY"}; same compounding as lost yield) until that day`;
   $("sLyHead").title = `Yield the escrow gives up vs holding apyUSD, at the apyUSD APY (${Number.isFinite(m.apy) ? pct(m.apy) : "--"})`;
-  $("sLiveDex").textContent = pct(m.liveDex, 3); $("sUseDex").disabled = !Number.isFinite(m.liveDex);
+  $("sLiveDex").textContent = Number.isFinite(m.liveDex) && d ? `${pct(m.liveDex, 3)} (${d.shortLabel})` : pct(m.liveDex, 3); $("sUseDex").disabled = !Number.isFinite(m.liveDex);
   $("sLiveApy").textContent = Number.isFinite(m.liveApy) ? `${pct(m.liveApy)} (${state.apy.label})` : "--"; $("sUseApy").disabled = !Number.isFinite(m.liveApy);
-  $("sGasHint").textContent = Number.isFinite(m.dexGas) ? `swap ${usd(m.dexGas)} · unlock ${usd(m.unlockGas)}` : "n/a";
+  const swapGasTxt = Number.isFinite(m.dexGas) ? (m.dexGas === 0 ? "~$0" : usd(m.dexGas)) : "n/a";
+  $("sGasHint").textContent = Number.isFinite(m.dexGas) || Number.isFinite(m.unlockGas) ? `swap ${swapGasTxt} · unlock ${usd(m.unlockGas)}` : "n/a";
   $("sGasHint").classList.toggle("off", !m.gasOn);
 
   // DEX hero
@@ -217,13 +312,20 @@ function render() {
   hero.classList.toggle("error", !d && !!state.error);
   $("sDexCost").textContent = pct(m.liveDex, 3);
   if (d && ch) {
+    $("sellBestChain").hidden = !d.chainLabel;
+    $("sellBestChain").textContent = d.chainLabel ? `Best: ${d.chainLabel}` : "";
+    $("sellChainCompare").hidden = false;
+    renderSellChainCard(d.chains?.ethereum || null, d, m.amount, m.gross, "sellChainEth", "sellEthBadge", "sellEthDisc", "sellEthPrice", "sellEthSub");
+    renderSellChainCard(d.chains?.solana || null, d, m.amount, m.gross, "sellChainSol", "sellSolBadge", "sellSolDisc", "sellSolPrice", "sellSolSub");
     $("sDexRows").hidden = false;
-    $("sDexDetail").textContent = `Selling ${num(m.amount)} apyUSD on the DEX loses ${num(m.value - d.out)} apxUSD vs the gross redemption value.` + (d.fallback ? ` KyberSwap unavailable (${d.fallback}); spot price, no price impact.` : "");
+    $("sDexDetail").textContent = `Selling ${num(m.amount)} apyUSD on ${d.chainLabel} DEX loses ${num(m.value - d.out)} apxUSD vs the gross redemption value.` + (d.fallback ? ` Aggregator quote unavailable (${d.fallback}); spot price, no price impact.` : "");
     $("sOut").textContent = num(d.out); $("sGross").textContent = num(m.value);
     $("sPx").textContent = d.price.toFixed(6); $("sSpot").textContent = d.spot.toFixed(6); $("sSpotNote").textContent = d.spotNote;
     $("sSpotDisc").textContent = pct(1 - d.spot / m.gross, 3); $("sImpact").textContent = Number.isFinite(d.impact) ? pct(d.impact, 3) : "n/a";
-    $("sRate").textContent = m.gross.toFixed(6); $("sGas").textContent = Number.isFinite(d.gasUsd) ? usd(d.gasUsd) : "n/a";
-    $("sSource").textContent = d.source; $("sUpdated").textContent = state.updated ? time(state.updated) : "--";
+    $("sRate").textContent = m.gross.toFixed(6);
+    $("sGas").textContent = Number.isFinite(d.gasUsd) ? (d.gasUsd === 0 ? "~$0.00" : usd(d.gasUsd)) : "n/a";
+    $("sGasNote").textContent = d.gasNote || "KyberSwap estimate";
+    $("sSource").textContent = d.chainLabel ? `${d.chainLabel} · ${d.source}` : d.source; $("sUpdated").textContent = state.updated ? time(state.updated) : "--";
   } else if (state.error && !loading) {
     $("sDexDetail").textContent = `Live data unavailable: ${state.error}`;
   }
@@ -239,8 +341,9 @@ function render() {
   const V = (x) => (ready ? m.value * x : NaN);
   const first = m.rows[0], optRow = m.rows.find((r) => r.t === m.opt.day) || m.rows.at(-1);
   // cards
+  const dexChainTag = !state.dexTouched && d?.chainLabel ? ` (${d.chainLabel})` : "";
   $("cDex").textContent = pct(m.dex); $("cDex").className = "neg";
-  $("cDexSub").textContent = ready && Number.isFinite(m.dex) ? `${usd(V(m.dex))} · receive now` : "--";
+  $("cDexSub").textContent = ready && Number.isFinite(m.dex) ? `${usd(V(m.dex))} · receive now${dexChainTag}` : "--";
   $("cOptLabel").textContent = `Unlock, optimal day (${optRow ? optRow.t : "--"})`;
   $("cOpt").textContent = optRow ? pct(optRow.total) : "--";
   $("cOptSub").textContent = optRow && ready ? `${usd(optRow.costApx)} · fees ${pct(optRow.fee)} + yield ${pct(optRow.lostYield)}` : "--";
@@ -256,11 +359,13 @@ function render() {
 
   // recommendation
   const dexWins = Number.isFinite(m.dex) && optRow && m.dex <= optRow.total;
-  $("sBest").textContent = !Number.isFinite(m.dex) || !optRow ? "--" : dexWins ? "DEX now" : `Unlock day ${optRow.t}`;
+  const dexTitle = !state.dexTouched && d?.chainLabel ? `DEX · ${d.chainLabel}` : "DEX now";
+  const dexRecLabel = !state.dexTouched && d?.chainLabel ? `Sell on DEX (${d.chainLabel})` : "Sell on DEX";
+  $("sBest").textContent = !Number.isFinite(m.dex) || !optRow ? "--" : dexWins ? dexTitle : `Unlock day ${optRow.t}`;
   $("sBest").classList.toggle("dex", !!dexWins);
   $("sBestSub").textContent = !Number.isFinite(m.dex) || !optRow ? "--" : dexWins ? `costs ${pct(m.dex)} · ${usd(V(m.dex))}` : `costs ${pct(optRow.total)} · ${usd(optRow.costApx)}`;
   $("sRec").textContent = Number.isFinite(m.dex) && optRow && ready
-    ? `Sell on DEX: ${pct(m.dex)} (${usd(V(m.dex))}) vs Unlock day ${optRow.t}: ${pct(optRow.total)} (${usd(optRow.costApx)})`
+    ? `${dexRecLabel}: ${pct(m.dex)} (${usd(V(m.dex))}) vs Unlock day ${optRow.t}: ${pct(optRow.total)} (${usd(optRow.costApx)})`
     : (state.error && !loading ? `Live data unavailable: ${state.error}` : "Loading live DEX quote and on-chain data…");
   $("sBe").textContent = $("cBe").textContent;
   $("sOpt").textContent = optRow ? `day ${optRow.t}` : "--";

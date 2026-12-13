@@ -189,3 +189,53 @@ export function feeImpliedCrossing(c, targetApy, step = 0.01) {
   if (!Number.isFinite(targetApy)) return crossing(null, c, step);
   return crossing((t) => feeImpliedApy(c, t) - targetApy, c, step);
 }
+
+function isValidChainQuote(entry) {
+  return Boolean(entry && Number.isFinite(entry.price) && entry.price > 0);
+}
+
+function pickBestChain(eth, sol, isBetter) {
+  const eOk = isValidChainQuote(eth);
+  const sOk = isValidChainQuote(sol);
+  if (!eOk && !sOk) return null;
+
+  let best;
+  let other;
+  if (eOk && sOk) {
+    // Prefer live size-aware aggregator quotes over spot fallbacks so a zero-impact spot price doesn't override a sized quote.
+    const eLive = !eth.isFallback;
+    const sLive = !sol.isFallback;
+    if (eLive !== sLive) {
+      best = eLive ? eth : sol;
+      other = eLive ? sol : eth;
+    } else if (isBetter(sol.price, eth.price)) {
+      best = sol;
+      other = eth;
+    } else {
+      // Ties default to Ethereum.
+      best = eth;
+      other = sol;
+    }
+  } else {
+    best = eOk ? eth : sol;
+    other = null;
+  }
+
+  return {
+    best,
+    other,
+    bestChain: best.chain,
+    eth: eOk ? eth : null,
+    sol: sOk ? sol : null,
+  };
+}
+
+// Buy apyUSD: lower price (apxUSD per apyUSD) gives a larger discount and more apyUSD out.
+export function pickBestBuyChain(eth, sol) {
+  return pickBestChain(eth, sol, (solPrice, ethPrice) => solPrice < ethPrice);
+}
+
+// Sell apyUSD: higher price (apxUSD per apyUSD) gives a lower exit discount and more apxUSD out.
+export function pickBestSellChain(eth, sol) {
+  return pickBestChain(eth, sol, (solPrice, ethPrice) => solPrice > ethPrice);
+}
