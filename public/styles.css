@@ -996,3 +996,132 @@ h1 {
 .cp-table td.apy-strong { font-weight: 800; color: #2b4bb3; }
 .cp-table tr.lim-row { background: #f5f7fc; color: #5b6475; }
 .lg-opp { background: rgba(29,122,70,.14); color: #1d7a46; }
+
+/* ---------- Multi-chain comparison (Ethereum vs Solana) ---------- */
+.discount-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.best-chain-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid rgba(126, 226, 168, 0.42);
+  border-radius: 999px;
+  background: rgba(126, 226, 168, 0.12);
+  color: #7ee2a8;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.best-chain-pill[hidden] { display: none; }
+
+.chain-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.chain-compare[hidden] { display: none; }
+.chain-card {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: rgba(8, 8, 8, 0.62);
+}
+.chain-card.best {
+  border-color: rgba(126, 226, 168, 0.48);
+  background: linear-gradient(135deg, rgba(126, 226, 168, 0.09), rgba(8, 8, 8, 0.68));
+}
+.chain-card.unavailable {
+  opacity: 0.56;
+}
+.chain-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chain-name {
+  color: rgba(244, 244, 244, 0.78);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.chain-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(244, 244, 244, 0.72);
+  font-family: "SF Mono", "Roboto Mono", ui-monospace, monospace;
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.chain-badge.best {
+  background: rgba(126, 226, 168, 0.16);
+  color: #7ee2a8;
+}
+.chain-badge.diff {
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(244, 244, 244, 0.66);
+}
+.chain-badge.spot {
+  background: rgba(215, 183, 106, 0.16);
+  color: #e6c97a;
+}
+.chain-badge.err {
+  background: rgba(255, 154, 170, 0.14);
+  color: #ff9aaa;
+}
+.discount-main .chain-disc {
+  color: var(--white);
+  font-family: "SF Mono", "Roboto Mono", ui-monospace, monospace;
+  font-size: 1.24rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+.discount-main .chain-disc.positive { color: #7ee2a8; }
+.discount-main .chain-disc.negative { color: #ff9aaa; }
+.chain-rate {
+  color: rgba(244, 244, 244, 0.86);
+  font-family: "SF Mono", "Roboto Mono", ui-monospace, monospace;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.chain-sub {
+  color: rgba(244, 244, 244, 0.52);
+  font-size: 0.72rem;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.swap-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+.swap-links .swap-link {
+  margin-top: 0;
+}
+.swap-link.best {
+  border-color: rgba(126, 226, 168, 0.48);
+  background: rgba(126, 226, 168, 0.08);
+}
+
+@media (max-width: 720px) {
+  .chain-compare,
+  .swap-links {
+    grid-template-columns: 1fr;
+  }
+}

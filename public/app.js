@@ -1,4 +1,6 @@
 import { ethers } from "https://cdn.jsdelivr.net/npm/ethers@6.13.5/+esm";
+import { pickBestBuyChain } from "./sell-math.js";
+import { fetchSolanaBuyQuote, jupiterSwapLink } from "./solana.js";
 
 const RPC_URL = "https://ethereum-rpc.publicnode.com/2376b275d18176b907569c0db67d2918a323d0b2a598dd1dee4fd49d2e4865ce";
 const KYBER_URL = "https://aggregator-api.kyberswap.com/ethereum/api/v1/routes";
@@ -57,9 +59,22 @@ const els = {
   rate: document.querySelector("#rateMetric"),
   fairValue: document.querySelector("#fairValueMetric"),
   swapLink: document.querySelector("#swapLink"),
+  swapLinkSol: document.querySelector("#swapLinkSol"),
   discountHero: document.querySelector("#discountHero"),
   discount: document.querySelector("#discountMetric"),
+  discountBestChain: document.querySelector("#discountBestChain"),
   discountDetail: document.querySelector("#discountDetail"),
+  buyChainCompare: document.querySelector("#buyChainCompare"),
+  buyChainEth: document.querySelector("#buyChainEth"),
+  buyEthBadge: document.querySelector("#buyEthBadge"),
+  buyEthDisc: document.querySelector("#buyEthDisc"),
+  buyEthPrice: document.querySelector("#buyEthPrice"),
+  buyEthSub: document.querySelector("#buyEthSub"),
+  buyChainSol: document.querySelector("#buyChainSol"),
+  buySolBadge: document.querySelector("#buySolBadge"),
+  buySolDisc: document.querySelector("#buySolDisc"),
+  buySolPrice: document.querySelector("#buySolPrice"),
+  buySolSub: document.querySelector("#buySolSub"),
   discountSource: document.querySelector("#discountSource"),
   discountUpdated: document.querySelector("#discountUpdated"),
 };
@@ -286,19 +301,91 @@ let debounceTimer = null;
 
 const vaultFee = () => (window.APYX_CURVE ? window.APYX_CURVE.vaultFee : 0.001);
 
-async function fetchDexScreenerPrice() {
+async function fetchDexScreenerPrice(inputAmount) {
   const response = await fetch(DEXSCREENER_URL, { headers: { accept: "application/json" } });
   if (!response.ok) throw new Error(`DexScreener HTTP ${response.status}`);
   const payload = await response.json();
   const apx = TOKENS.apxUSD.address.toLowerCase();
   const apy = TOKENS.apyUSD.address.toLowerCase();
   const pairs = (payload?.pairs || []).filter((pair) =>
-    pair?.baseToken?.address?.toLowerCase() === apy && pair?.quoteToken?.address?.toLowerCase() === apx
+    pair?.chainId === "ethereum"
+    && pair?.baseToken?.address?.toLowerCase() === apy && pair?.quoteToken?.address?.toLowerCase() === apx
     && Number(pair.priceNative) > 0);
   if (!pairs.length) throw new Error("DexScreener: no apyUSD/apxUSD pool");
   pairs.sort((a, b) => (b.liquidity?.usd || 0) - (a.liquidity?.usd || 0));
   const top = pairs[0];
-  return { price: Number(top.priceNative), source: `DexScreener · ${top.dexId} pool`, size: "Spot (no size)", detail: "Spot price of the deepest apyUSD/apxUSD pool (KyberSwap quote unavailable)" };
+  const price = Number(top.priceNative);
+  return {
+    chain: "ethereum",
+    chainLabel: "Ethereum",
+    shortLabel: "ETH",
+    out: Number.isFinite(inputAmount) && inputAmount > 0 ? inputAmount / price : NaN,
+    price,
+    source: `DexScreener · ${top.dexId} pool`,
+    isFallback: true,
+    size: "Spot (no size)",
+    detail: "Spot price of the deepest Ethereum apyUSD/apxUSD pool (KyberSwap quote unavailable)",
+  };
+}
+
+async function fetchEthereumBuyQuote(amountInWei, input) {
+  try {
+    const quote = await fetchQuote(amountInWei, TOKENS.apyUSD);
+    const out = numberFromWei(quote.amountOutWei, TOKENS.apyUSD.decimals);
+    if (out <= 0) throw new Error("KyberSwap returned zero output");
+    return {
+      chain: "ethereum",
+      chainLabel: "Ethereum",
+      shortLabel: "ETH",
+      out,
+      price: input / out,
+      source: "KyberSwap quote",
+      isFallback: false,
+      size: `${formatAmount(input, 2)} apxUSD → apyUSD (top input)`,
+      detail: "Includes price impact for the input amount",
+    };
+  } catch (err) {
+    return await fetchDexScreenerPrice(input).catch(() => { throw err; });
+  }
+}
+
+function renderBuyChainCard(entry, bestEntry, cardEl, badgeEl, discEl, priceEl, subEl) {
+  if (!entry) {
+    cardEl.classList.remove("best");
+    cardEl.classList.add("unavailable");
+    badgeEl.className = "chain-badge err";
+    badgeEl.textContent = "Unavailable";
+    discEl.textContent = "--";
+    discEl.classList.remove("positive", "negative");
+    priceEl.textContent = "--";
+    subEl.textContent = "Quote unavailable";
+    return;
+  }
+
+  const isBest = bestEntry && entry.chain === bestEntry.chain;
+  cardEl.classList.toggle("best", Boolean(isBest));
+  cardEl.classList.remove("unavailable");
+
+  if (isBest) {
+    badgeEl.className = "chain-badge best";
+    badgeEl.textContent = entry.isFallback ? "Best · Spot" : "Best";
+  } else if (entry.isFallback && !bestEntry?.isFallback) {
+    badgeEl.className = "chain-badge spot";
+    badgeEl.textContent = "Spot";
+  } else if (bestEntry && Number.isFinite(entry.discount) && Number.isFinite(bestEntry.discount)) {
+    const diffPts = (entry.discount - bestEntry.discount) * 100;
+    badgeEl.className = "chain-badge diff";
+    badgeEl.textContent = `${diffPts >= 0 ? "+" : "−"}${Math.abs(diffPts).toFixed(2)}%`;
+  } else {
+    badgeEl.className = "chain-badge";
+    badgeEl.textContent = "--";
+  }
+
+  discEl.textContent = formatPercent(entry.discount * 100);
+  setSigned(discEl, entry.discount);
+  priceEl.textContent = `${formatAmount(entry.price, 5)} apxUSD/apyUSD`;
+  const outTxt = Number.isFinite(entry.out) ? `${formatAmount(entry.out, 2)} apyUSD` : "Spot";
+  subEl.textContent = `${outTxt} · ${entry.source}`;
 }
 
 function renderDiscount() {
@@ -306,20 +393,46 @@ function renderDiscount() {
   const d = lastDiscount;
   els.discount.textContent = formatPercent(d.discount * 100);
   setSigned(els.discount, d.discount);
+  if (els.discountBestChain) {
+    els.discountBestChain.hidden = !d.chainLabel;
+    els.discountBestChain.textContent = d.chainLabel ? `Best: ${d.chainLabel}` : "";
+  }
   els.discountDetail.textContent = "";
   els.discountDetail.hidden = true;
+  if (els.buyChainCompare) {
+    els.buyChainCompare.hidden = false;
+    const eth = d.chains?.ethereum || null;
+    const sol = d.chains?.solana || null;
+    renderBuyChainCard(eth, d, els.buyChainEth, els.buyEthBadge, els.buyEthDisc, els.buyEthPrice, els.buyEthSub);
+    renderBuyChainCard(sol, d, els.buyChainSol, els.buySolBadge, els.buySolDisc, els.buySolPrice, els.buySolSub);
+  }
+  if (els.swapLink && els.swapLinkSol) {
+    els.swapLink.classList.toggle("best", d.chain === "ethereum");
+    els.swapLinkSol.classList.toggle("best", d.chain === "solana");
+  }
   document.querySelector("#discountRows").hidden = false;
   document.querySelector("#dPrice").textContent = formatAmount(d.price, 5);
   document.querySelector("#dGross").textContent = formatAmount(d.gross, 5);
   document.querySelector("#dSize").textContent = d.size;
   document.querySelector("#dNote").textContent = d.detail;
-  els.discountSource.textContent = d.source;
+  els.discountSource.textContent = d.chainLabel ? `${d.chainLabel} · ${d.source}` : d.source;
   els.discountUpdated.textContent = new Date(d.time).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
-function publishDiscount(dex, redeemRate, amount) {
+function publishDiscount(comparison, redeemRate, amount) {
   const gross = redeemRate * (1 + vaultFee());
-  lastDiscount = { ...dex, redeemRate, gross, amount, discount: 1 - dex.price / gross, time: Date.now() };
+  const attach = (entry) => (entry ? { ...entry, discount: 1 - entry.price / gross } : null);
+  const eth = attach(comparison.eth);
+  const sol = attach(comparison.sol);
+  const best = comparison.best.chain === "solana" ? sol : eth;
+  lastDiscount = {
+    ...best,
+    redeemRate,
+    gross,
+    amount,
+    time: Date.now(),
+    chains: { ethereum: eth, solana: sol },
+  };
   els.discountHero.classList.remove("error");
   renderDiscount();
   window.APYX_LIVE_DISCOUNT = lastDiscount;
@@ -360,11 +473,13 @@ async function calculate() {
   }
   const input = Number(amountText);
   els.swapLink.href = swapLink(amountText);
+  if (els.swapLinkSol) els.swapLinkSol.href = jupiterSwapLink("buy");
   setLoading(true);
   if (!Number.isFinite(latestNativeApy)) loadNativeApy().catch(() => {});
 
-  const [quoteR, fairR, rateR] = await Promise.allSettled([
-    fetchQuote(amountInWei, TOKENS.apyUSD),
+  const [ethR, solR, fairR, rateR] = await Promise.allSettled([
+    fetchEthereumBuyQuote(amountInWei, input),
+    fetchSolanaBuyQuote(input),
     fetchQuote(ethers.parseUnits(String(FAIR_REF_APX), TOKENS.apxUSD.decimals), TOKENS.USDC),
     getRedeemRate(),
   ]);
@@ -381,20 +496,14 @@ async function calculate() {
     els.fairValue.textContent = Number.isFinite(fairValue) ? `$${formatAmount(fairValue, 4)}` : "--";
     updateInputUsd();
 
-    // Current discount: same quote as the results below (typed size); spot fallback if KyberSwap fails
-    let dex = null;
-    if (quoteR.status === "fulfilled") {
-      const out = numberFromWei(quoteR.value.amountOutWei, TOKENS.apyUSD.decimals);
-      if (out > 0) dex = { price: input / out, source: "KyberSwap quote", size: `${formatAmount(input, 2)} apxUSD → apyUSD (top input)`, detail: "Includes price impact for the input amount" };
-    }
-    if (!dex) {
-      try { dex = await fetchDexScreenerPrice(); } catch { dex = null; }
-      if (seq !== refreshSeq) return;
-    }
-    if (dex) publishDiscount(dex, redeemRate, input); else discountError();
+    const ethQuote = ethR.status === "fulfilled" ? ethR.value : null;
+    const solQuote = solR.status === "fulfilled" ? solR.value : null;
+    const comparison = pickBestBuyChain(ethQuote, solQuote);
+    if (comparison) publishDiscount(comparison, redeemRate, input); else discountError();
 
-    if (quoteR.status !== "fulfilled") throw new Error("quote unavailable");
-    const output = numberFromWei(quoteR.value.amountOutWei, TOKENS.apyUSD.decimals);
+    const best = comparison?.best;
+    if (!best || best.isFallback || !Number.isFinite(best.out) || best.out <= 0) throw new Error("quote unavailable");
+    const output = best.out;
     const gross = output * redeemRate;
     const net = gross * (1 - claimFeeAtFullCooldown());
     const profit = net - input;
@@ -449,8 +558,17 @@ for (const ev of ["input", "change", "keyup", "paste"]) {
 // Vault fee may update once on-chain params load; recompute the headline without refetching.
 window.addEventListener("apyx:curve", () => {
   if (!lastDiscount) return;
-  lastDiscount.gross = lastDiscount.redeemRate * (1 + vaultFee());
-  lastDiscount.discount = 1 - lastDiscount.price / lastDiscount.gross;
+  const gross = lastDiscount.redeemRate * (1 + vaultFee());
+  lastDiscount.gross = gross;
+  lastDiscount.discount = 1 - lastDiscount.price / gross;
+  if (lastDiscount.chains) {
+    for (const key of ["ethereum", "solana"]) {
+      const entry = lastDiscount.chains[key];
+      if (entry && Number.isFinite(entry.price)) {
+        entry.discount = 1 - entry.price / gross;
+      }
+    }
+  }
   renderDiscount();
   window.dispatchEvent(new CustomEvent("apyx:discount", { detail: lastDiscount }));
 });

@@ -524,9 +524,11 @@ function renderAdvice() {
   const atFull = best.t >= chainP.tMax - (chainP.tMax - chainP.tMin) / STEPS * 1.5;
   const atFirst = best.t <= chainP.tMin + (chainP.tMax - chainP.tMin) / STEPS * 1.5;
   box.classList.toggle("none", !profitable);
-  const sz = state.live && Number.isFinite(state.live.amount) && state.live.source.startsWith("KyberSwap")
+  const isSized = state.live && !state.live.isFallback;
+  const chainTxt = state.live?.chainLabel ? ` · ${state.live.chainLabel}` : "";
+  const sz = isSized && Number.isFinite(state.live.amount)
     ? ` · ${Math.round(state.live.amount).toLocaleString("en-US")} apxUSD` : "";
-  $("adviceLabel").textContent = `At a ${pct(d)} discount${sz}`;
+  $("adviceLabel").textContent = `At a ${pct(d)} discount${chainTxt}${sz}`;
   $("adviceDays").textContent = !profitable ? "No trade" : atFull ? `${+chainP.tMax.toFixed(1)} days` : days(best.t);
   $("adviceMove").textContent = !profitable
     ? "No profitable trade at this discount"
@@ -537,11 +539,13 @@ function renderAdvice() {
   $("adviceRet").textContent = `${pct(best.r)} over ${atFull ? +chainP.tMax.toFixed(1) : best.t.toFixed(1)} days`;
   $("adviceRet").classList.toggle("neg", best.r < 0);
   $("adviceNote").textContent = profitable
-    ? `Claim fee on day ${atFull ? +chainP.tMax.toFixed(1) : best.t.toFixed(1)}: ${pct(claimFee(chainP, best.t))} + ${trimPct(chainP.u)} vault fee. Discount from the DEX quote for the top input amount (price impact included). Maximizes annualized return; gas not included.`
+    ? `Claim fee on day ${atFull ? +chainP.tMax.toFixed(1) : best.t.toFixed(1)}: ${pct(claimFee(chainP, best.t))} + ${trimPct(chainP.u)} vault fee. Best DEX discount (${state.live?.chainLabel || "DEX"}) for the top input amount (price impact included). Maximizes annualized return; gas not included.`
     : `Even waiting the full ${+chainP.tMax.toFixed(1)} days, the ${trimPct(chainP.u)} vault fee${chainP.minFee > 0 ? " and claim fee" : ""} exceeds the discount.`;
 }
 function onLiveDiscount(detail) {
-  state.live = detail; $("liveDiscount").textContent = pct(detail.discount); $("useLive").disabled = false;
+  state.live = detail;
+  $("liveDiscount").textContent = `${pct(detail.discount)}${detail.shortLabel ? ` (${detail.shortLabel})` : ""}`;
+  $("useLive").disabled = false;
   if (!discountTouched) applyLiveDiscount();
   renderAdvice();
 }

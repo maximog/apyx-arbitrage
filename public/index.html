@@ -45,9 +45,23 @@
 
         <div class="discount-hero" id="discountHero" aria-live="polite">
           <div class="discount-main">
-            <span class="discount-label">Current discount</span>
+            <span class="discount-label">Current discount <span class="best-chain-pill" id="discountBestChain" hidden>--</span></span>
             <strong id="discountMetric">--</strong>
             <em id="discountDetail">Loading live DEX price…</em>
+            <div class="chain-compare" id="buyChainCompare" hidden>
+              <div class="chain-card" id="buyChainEth">
+                <div class="chain-head"><span class="chain-name">Ethereum</span><span class="chain-badge" id="buyEthBadge">--</span></div>
+                <strong class="chain-disc" id="buyEthDisc">--</strong>
+                <span class="chain-rate" id="buyEthPrice">--</span>
+                <small class="chain-sub" id="buyEthSub">--</small>
+              </div>
+              <div class="chain-card" id="buyChainSol">
+                <div class="chain-head"><span class="chain-name">Solana</span><span class="chain-badge" id="buySolBadge">--</span></div>
+                <strong class="chain-disc" id="buySolDisc">--</strong>
+                <span class="chain-rate" id="buySolPrice">--</span>
+                <small class="chain-sub" id="buySolSub">--</small>
+              </div>
+            </div>
             <dl class="discount-rows" id="discountRows" hidden>
               <div><dt>DEX price</dt><dd><span id="dPrice">--</span> <small>apxUSD per apyUSD</small></dd></div>
               <div><dt>Gross redemption value</dt><dd><span id="dGross">--</span> <small>apxUSD per apyUSD</small></dd></div>
@@ -155,9 +169,14 @@
           </div>
         </div>
 
-        <a class="swap-link" id="swapLink" href="https://meta.matcha.xyz/?chainId=1&sellToken=0x98a878b1cd98131b271883b390f68d2c90674665&buyToken=0x38eeb52f0771140d10c4e9a9a72349a329fe8a6a&sellAmount=10000" target="_blank" rel="noopener noreferrer">
-          Open MetaMatcha
-        </a>
+        <div class="swap-links">
+          <a class="swap-link" id="swapLink" href="https://meta.matcha.xyz/?chainId=1&sellToken=0x98a878b1cd98131b271883b390f68d2c90674665&buyToken=0x38eeb52f0771140d10c4e9a9a72349a329fe8a6a&sellAmount=10000" target="_blank" rel="noopener noreferrer">
+            Open MetaMatcha · Ethereum
+          </a>
+          <a class="swap-link" id="swapLinkSol" href="https://jup.ag/swap/HAYQtfJEQ9DbDbaHEhxfGsWbSZ3ywthdsVB3PuB72DYe-Ex8hKasfFCfj3yGuN5TyYRUjHePgVs3uYUJRT8geT7rv" target="_blank" rel="noopener noreferrer">
+            Open Jupiter · Solana
+          </a>
+        </div>
 
         <p class="disclaimer">
           Not financial advice. Data is sourced from aggregator APIs and on-chain calls. Accuracy is not guaranteed, and all estimates are for informational purposes only.
@@ -360,9 +379,23 @@
 
           <div class="discount-hero" id="sellHero" aria-live="polite">
             <div class="discount-main">
-              <span class="discount-label">Total DEX discount (at your size)</span>
+              <span class="discount-label">Total DEX discount (at your size) <span class="best-chain-pill" id="sellBestChain" hidden>--</span></span>
               <strong id="sDexCost">--</strong>
               <em id="sDexDetail">Loading live DEX quote…</em>
+              <div class="chain-compare" id="sellChainCompare" hidden>
+                <div class="chain-card" id="sellChainEth">
+                  <div class="chain-head"><span class="chain-name">Ethereum</span><span class="chain-badge" id="sellEthBadge">--</span></div>
+                  <strong class="chain-disc" id="sellEthDisc">--</strong>
+                  <span class="chain-rate" id="sellEthPrice">--</span>
+                  <small class="chain-sub" id="sellEthSub">--</small>
+                </div>
+                <div class="chain-card" id="sellChainSol">
+                  <div class="chain-head"><span class="chain-name">Solana</span><span class="chain-badge" id="sellSolBadge">--</span></div>
+                  <strong class="chain-disc" id="sellSolDisc">--</strong>
+                  <span class="chain-rate" id="sellSolPrice">--</span>
+                  <small class="chain-sub" id="sellSolSub">--</small>
+                </div>
+              </div>
               <dl class="discount-rows" id="sDexRows" hidden>
                 <div><dt>You receive on DEX</dt><dd><span id="sOut">--</span> <small>apxUSD</small></dd></div>
                 <div><dt>Gross redemption value</dt><dd><span id="sGross">--</span> <small>apxUSD</small></dd></div>
@@ -371,7 +404,7 @@
                 <div><dt>Spot discount</dt><dd><span id="sSpotDisc">--</span> <small>vs share price</small></dd></div>
                 <div><dt>Price impact of size</dt><dd><span id="sImpact">--</span> <small>vs spot</small></dd></div>
                 <div><dt>Share price (gross)</dt><dd><span id="sRate">--</span> <small>convertToAssets</small></dd></div>
-                <div><dt>Swap gas</dt><dd><span id="sGas">--</span> <small>KyberSwap estimate</small></dd></div>
+                <div><dt>Swap gas</dt><dd><span id="sGas">--</span> <small id="sGasNote">KyberSwap estimate</small></dd></div>
               </dl>
             </div>
             <div class="discount-meta">

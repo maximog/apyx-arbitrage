@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_CURVE as C, claimFee, unlockFeeCost, lostYield, unlockCost, dexCost, priceImpact, schedule, optimalDay, breakeven, apyFromSharePrice, dexWithYield, unlockVsDexReinvested, breakevenReinvested, firstColTags, dexEquivalentCost, feeImpliedApy, feeImpliedApr, feeImpliedLimit, feeImpliedSchedule, feeImpliedCrossing } from "../public/sell-math.js";
+import { DEFAULT_CURVE as C, claimFee, unlockFeeCost, lostYield, unlockCost, dexCost, priceImpact, schedule, optimalDay, breakeven, apyFromSharePrice, dexWithYield, unlockVsDexReinvested, breakevenReinvested, firstColTags, dexEquivalentCost, feeImpliedApy, feeImpliedApr, feeImpliedLimit, feeImpliedSchedule, feeImpliedCrossing, pickBestBuyChain, pickBestSellChain } from "../public/sell-math.js";
+import { toSolUnits } from "../public/solana.js";
 
 const near = (a, b, eps = 1e-10) => assert.ok(Math.abs(a - b) < eps, `${a} ≉ ${b}`);
 const u = 0.001;
@@ -206,4 +207,74 @@ test("feeImpliedCrossing finds where target APY beats waiting for fee floor", ()
   assert.ok(c60.from > 6 && c60.from < 7.5);
   near(feeImpliedApy(C, c60.from), 0.60, 1e-8);
   assert.equal(c60.to, 20);
+});
+
+test("pickBestBuyChain picks lower apxUSD-per-apyUSD price and prefers live over spot fallback", () => {
+  const eth = { chain: "ethereum", price: 1.4576, isFallback: false };
+  const sol = { chain: "solana", price: 1.4519, isFallback: false };
+  const p1 = pickBestBuyChain(eth, sol);
+  assert.equal(p1.bestChain, "solana");
+  assert.equal(p1.other.chain, "ethereum");
+
+  const ethBetter = { chain: "ethereum", price: 1.448, isFallback: false };
+  const p2 = pickBestBuyChain(ethBetter, sol);
+  assert.equal(p2.bestChain, "ethereum");
+  assert.equal(p2.other.chain, "solana");
+
+  // Tie defaults to Ethereum
+  const solTie = { chain: "solana", price: 1.448, isFallback: false };
+  assert.equal(pickBestBuyChain(ethBetter, solTie).bestChain, "ethereum");
+
+  // Live quote beats spot fallback even if spot price looks better
+  const solSpot = { chain: "solana", price: 1.440, isFallback: true };
+  assert.equal(pickBestBuyChain(eth, solSpot).bestChain, "ethereum");
+
+  // Both fallbacks: better price wins
+  const ethSpot = { chain: "ethereum", price: 1.450, isFallback: true };
+  assert.equal(pickBestBuyChain(ethSpot, solSpot).bestChain, "solana");
+
+  // Single chain available or neither valid
+  assert.equal(pickBestBuyChain(null, sol).bestChain, "solana");
+  assert.equal(pickBestBuyChain(eth, { chain: "solana", price: NaN }).bestChain, "ethereum");
+  assert.equal(pickBestBuyChain(null, null), null);
+});
+
+test("pickBestSellChain picks higher apxUSD-per-apyUSD price and prefers live over spot fallback", () => {
+  const eth = { chain: "ethereum", price: 1.4496, isFallback: false };
+  const sol = { chain: "solana", price: 1.4444, isFallback: false };
+  const p1 = pickBestSellChain(eth, sol);
+  assert.equal(p1.bestChain, "ethereum");
+  assert.equal(p1.other.chain, "solana");
+
+  const solBetter = { chain: "solana", price: 1.453, isFallback: false };
+  const p2 = pickBestSellChain(eth, solBetter);
+  assert.equal(p2.bestChain, "solana");
+  assert.equal(p2.other.chain, "ethereum");
+
+  // Tie defaults to Ethereum
+  assert.equal(pickBestSellChain(eth, { chain: "solana", price: 1.4496, isFallback: false }).bestChain, "ethereum");
+
+  // Live quote beats spot fallback even if spot price is higher
+  const solSpot = { chain: "solana", price: 1.460, isFallback: true };
+  assert.equal(pickBestSellChain(eth, solSpot).bestChain, "ethereum");
+
+  // Both fallbacks: higher price wins
+  const ethSpot = { chain: "ethereum", price: 1.450, isFallback: true };
+  assert.equal(pickBestSellChain(ethSpot, solSpot).bestChain, "solana");
+
+  // Single chain available or neither valid
+  assert.equal(pickBestSellChain(null, sol).bestChain, "solana");
+  assert.equal(pickBestSellChain(eth, { chain: "solana", price: 0 }).bestChain, "ethereum");
+  assert.equal(pickBestSellChain(null, null), null);
+});
+
+test("toSolUnits converts 6-decimal amounts cleanly and rejects invalid inputs", () => {
+  assert.equal(toSolUnits(10000), "10000000000");
+  assert.equal(toSolUnits("10,532.123456"), "10532123456");
+  assert.equal(toSolUnits("1.123456789"), "1123456");
+  assert.equal(toSolUnits("1e4"), "10000000000");
+  assert.throws(() => toSolUnits("0"));
+  assert.throws(() => toSolUnits("-5"));
+  assert.throws(() => toSolUnits("abc"));
+  assert.throws(() => toSolUnits(""));
 });

@@ -1,6 +1,6 @@
 # APYX apyUSD Arbitrage + Claim Timing + Exit cost
 
-Static site based on arbitrageapyusd.netlify.app (live apxUSD→apyUSD quote via KyberSwap + on-chain redeem rate), plus profit curves and optimal claim-time curves for the apyUSD flexible unlock.
+Static site based on arbitrageapyusd.netlify.app (live apxUSD→apyUSD quotes across Ethereum via KyberSwap and Solana via Jupiter, plus on-chain redeem rate), plus profit curves and optimal claim-time curves for the apyUSD flexible unlock.
 
 Fee model, verified against the on-chain source (Sourcify/Etherscan) and read live via public RPC:
 - UnlockReceipt `0x9bf51F33955EC70f87C4b5C49441815589043237` → `feeCurve()` = {minFee 0, maxFee 2.5%, minDuration 3 d, maxDuration 20 d, curvature k 0.75}.
@@ -11,13 +11,13 @@ Fee model, verified against the on-chain source (Sourcify/Etherscan) and read li
 
 trade return r(t) = (1 − cost(t)) / (1 − discount) − 1; APY eq. = (1 + r)^(365/t) − 1. Optimizes annualized return, not total profit. Not financial advice.
 
-Current discount (top panel, refreshed every 30 s): `1 − DEX price / (redeemRate · (1 + u))`, DEX price = apxUSD per apyUSD from a KyberSwap 10,000 apxUSD quote (fallback: deepest apyUSD/apxUSD pool `priceNative` on DexScreener). It pre-fills the curves' discount input/slider and follows live refreshes until the discount is edited manually ("Use live discount" re-links it).
+Current discount (top panel, refreshed every 30 s): `1 − DEX price / (redeemRate · (1 + u))`, fetching both Ethereum (KyberSwap, fallback: DexScreener deepest Ethereum `apyUSD/apxUSD` pool) and Solana (Jupiter quote for `HAYQtfJEQ9DbDbaHEhxfGsWbSZ3ywthdsVB3PuB72DYe` → `Ex8hKasfFCfj3yGuN5TyYRUjHePgVs3uYUJRT8geT7rv`, fallback: DexScreener deepest Solana `apyUSD/apxUSD` pool) in parallel. The best live quote drives the headline discount, metrics, and curves while both Ethereum and Solana rates are always shown side by side. It pre-fills the curves' discount input/slider and follows live refreshes until the discount is edited manually ("Use live discount" re-links it).
 
 ## Sell apyUSD tab (reverse path: apyUSD → apxUSD)
 
 Second tab (`#sell`, code in `public/sell.js`, pure formulas in `public/sell-math.js`): what it costs to exit `s` apyUSD into apxUSD, on a DEX now vs unlocking and claiming on day 3…20. All costs are relative to the **gross redemption value** `V = s · G`, with `G = convertToAssets(1e18)` (share price in apxUSD).
 
-- **DEX**: KyberSwap route apyUSD→apxUSD at the entered size → `DEX cost = 1 − apxUSD out / V`. Spot price = KyberSwap quote for 100 apyUSD; price impact = `1 − price at size / spot`; spot discount = `1 − spot / G`. Fallback: deepest apyUSD/apxUSD pool `priceNative` on DexScreener (pool price, no price impact).
+- **DEX**: Fetches both Ethereum (KyberSwap) and Solana (Jupiter) routes `apyUSD → apxUSD` at the entered size in parallel, picks the highest `apxUSD` out (lowest DEX exit cost), and displays both chains side by side. `DEX cost = 1 − apxUSD out / V`. Spot price = quote for 100 apyUSD; price impact = `1 − price at size / spot`; spot discount = `1 − spot / G`. Fallback per chain: deepest `apyUSD/apxUSD` pool `priceNative` on DexScreener (pool price, no price impact).
 - **Unlock fees**: `fee(t) = 1 − (1 − c(t)) / (1 + u)` (same formula as the buy side).
 - **Lost yield**: `(1 + APY)^(t/365) − 1`. The escrowed apxUSD earns nothing while unlocking. APY = annualized growth of the on-chain share price (`convertToAssets`) over the last 7 days (24 h as fallback, via archive RPC). It can be overridden.
 - **Total unlock cost** `(t) = fee(t) + lost yield(t)`, in % and apxUSD (`· V`).
