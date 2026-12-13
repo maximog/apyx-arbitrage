@@ -1,6 +1,7 @@
 // "Sell apyUSD" tab: cost of exiting apyUSD → apxUSD on a DEX now vs unlocking and claiming on day 3..20.
 import { DEFAULT_CURVE, DEFAULT_VAULT_FEE, claimFee, unlockFeeCost, unlockCost, dexCost, priceImpact, schedule, optimalDay, breakevenReinvested, dexEquivalentCost, firstColTags, unlockVsDexReinvested, dexWithYield, apyFromSharePrice, feeImpliedApy, feeImpliedApr, feeImpliedLimit, feeImpliedSchedule, feeImpliedCrossing, pickBestSellChain } from "./sell-math.js";
 import { fetchSolanaSellQuote } from "./solana.js";
+import { fetchMonadSellQuote } from "./monad.js";
 
 const $ = (id) => document.getElementById(id);
 const APX = "0x98A878b1Cd98131B271883B390f68D2c90674665";
@@ -153,22 +154,24 @@ async function loadEthereumDex(amount) {
 }
 
 async function loadDex(amount) {
-  const [ethR, solR] = await Promise.allSettled([
+  const [ethR, solR, monR] = await Promise.allSettled([
     loadEthereumDex(amount),
     fetchSolanaSellQuote(amount, SPOT_SIZE),
+    fetchMonadSellQuote(amount, SPOT_SIZE),
   ]);
   const eth = ethR.status === "fulfilled" ? ethR.value : null;
   const sol = solR.status === "fulfilled" ? solR.value : null;
-  const picked = pickBestSellChain(eth, sol);
+  const mon = monR.status === "fulfilled" ? monR.value : null;
+  const picked = pickBestSellChain([eth, sol, mon]);
   if (!picked) {
-    const msgs = [ethR, solR]
+    const msgs = [ethR, solR, monR]
       .filter((r) => r.status === "rejected")
       .map((r) => r.reason?.message || String(r.reason));
     throw new Error(msgs.join(" · ") || "DEX quotes unavailable");
   }
   return {
     ...picked.best,
-    chains: { ethereum: eth, solana: sol },
+    chains: { ethereum: eth, solana: sol, monad: mon },
     ethGasPrice: eth?.gasPrice ?? NaN,
     ethUsd: eth?.ethUsd ?? NaN,
   };
@@ -261,6 +264,7 @@ function renderSellChainCard(entry, bestEntry, amount, gross, cardId, badgeId, d
   const isBest = bestEntry && entry.chain === bestEntry.chain;
   const entryCost = Number.isFinite(gross) ? dexCost(entry.out, amount, gross) : NaN;
   const bestCost = bestEntry && Number.isFinite(gross) ? dexCost(bestEntry.out, amount, gross) : NaN;
+  const lowLiq = !isBest && Number.isFinite(entryCost) && entryCost > 0.5;
   card.classList.toggle("best", Boolean(isBest));
   card.classList.remove("unavailable");
 
@@ -270,6 +274,9 @@ function renderSellChainCard(entry, bestEntry, amount, gross, cardId, badgeId, d
   } else if (entry.isFallback && !bestEntry?.isFallback) {
     badge.className = "chain-badge spot";
     badge.textContent = "Spot";
+  } else if (lowLiq) {
+    badge.className = "chain-badge err";
+    badge.textContent = "Low liq";
   } else if (Number.isFinite(entryCost) && Number.isFinite(bestCost)) {
     const diffPts = (entryCost - bestCost) * 100;
     badge.className = "chain-badge diff";
@@ -279,11 +286,13 @@ function renderSellChainCard(entry, bestEntry, amount, gross, cardId, badgeId, d
     badge.textContent = "--";
   }
 
-  discEl.textContent = pct(entryCost, 3);
+  discEl.textContent = lowLiq ? pct(entryCost, 1) : pct(entryCost, 3);
+  discEl.title = Number.isFinite(entryCost) ? pct(entryCost, 3) : "";
   discEl.classList.toggle("positive", Number.isFinite(entryCost) && entryCost <= 0);
   discEl.classList.toggle("negative", Number.isFinite(entryCost) && entryCost > 0);
   priceEl.textContent = `${entry.price.toFixed(5)} apxUSD/apyUSD`;
   subEl.textContent = `${num(entry.out)} apxUSD · ${entry.source}`;
+  subEl.title = subEl.textContent;
 }
 
 function render() {
@@ -303,7 +312,7 @@ function render() {
   $("sLyHead").title = `Yield the escrow gives up vs holding apyUSD, at the apyUSD APY (${Number.isFinite(m.apy) ? pct(m.apy) : "--"})`;
   $("sLiveDex").textContent = Number.isFinite(m.liveDex) && d ? `${pct(m.liveDex, 3)} (${d.shortLabel})` : pct(m.liveDex, 3); $("sUseDex").disabled = !Number.isFinite(m.liveDex);
   $("sLiveApy").textContent = Number.isFinite(m.liveApy) ? `${pct(m.liveApy)} (${state.apy.label})` : "--"; $("sUseApy").disabled = !Number.isFinite(m.liveApy);
-  const swapGasTxt = Number.isFinite(m.dexGas) ? (m.dexGas === 0 ? "~$0" : usd(m.dexGas)) : "n/a";
+  const swapGasTxt = Number.isFinite(m.dexGas) ? (m.dexGas < 0.01 ? "~$0" : usd(m.dexGas)) : "n/a";
   $("sGasHint").textContent = Number.isFinite(m.dexGas) || Number.isFinite(m.unlockGas) ? `swap ${swapGasTxt} · unlock ${usd(m.unlockGas)}` : "n/a";
   $("sGasHint").classList.toggle("off", !m.gasOn);
 
@@ -317,13 +326,14 @@ function render() {
     $("sellChainCompare").hidden = false;
     renderSellChainCard(d.chains?.ethereum || null, d, m.amount, m.gross, "sellChainEth", "sellEthBadge", "sellEthDisc", "sellEthPrice", "sellEthSub");
     renderSellChainCard(d.chains?.solana || null, d, m.amount, m.gross, "sellChainSol", "sellSolBadge", "sellSolDisc", "sellSolPrice", "sellSolSub");
+    renderSellChainCard(d.chains?.monad || null, d, m.amount, m.gross, "sellChainMon", "sellMonBadge", "sellMonDisc", "sellMonPrice", "sellMonSub");
     $("sDexRows").hidden = false;
     $("sDexDetail").textContent = `Selling ${num(m.amount)} apyUSD on ${d.chainLabel} DEX loses ${num(m.value - d.out)} apxUSD vs the gross redemption value.` + (d.fallback ? ` Aggregator quote unavailable (${d.fallback}); spot price, no price impact.` : "");
     $("sOut").textContent = num(d.out); $("sGross").textContent = num(m.value);
     $("sPx").textContent = d.price.toFixed(6); $("sSpot").textContent = d.spot.toFixed(6); $("sSpotNote").textContent = d.spotNote;
     $("sSpotDisc").textContent = pct(1 - d.spot / m.gross, 3); $("sImpact").textContent = Number.isFinite(d.impact) ? pct(d.impact, 3) : "n/a";
     $("sRate").textContent = m.gross.toFixed(6);
-    $("sGas").textContent = Number.isFinite(d.gasUsd) ? (d.gasUsd === 0 ? "~$0.00" : usd(d.gasUsd)) : "n/a";
+    $("sGas").textContent = Number.isFinite(d.gasUsd) ? (d.gasUsd < 0.01 ? "~$0.00" : usd(d.gasUsd)) : "n/a";
     $("sGasNote").textContent = d.gasNote || "KyberSwap estimate";
     $("sSource").textContent = d.chainLabel ? `${d.chainLabel} · ${d.source}` : d.source; $("sUpdated").textContent = state.updated ? time(state.updated) : "--";
   } else if (state.error && !loading) {

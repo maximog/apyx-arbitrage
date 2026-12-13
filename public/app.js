@@ -1,6 +1,7 @@
 import { ethers } from "https://cdn.jsdelivr.net/npm/ethers@6.13.5/+esm";
 import { pickBestBuyChain } from "./sell-math.js";
 import { fetchSolanaBuyQuote, jupiterSwapLink } from "./solana.js";
+import { fetchMonadBuyQuote, monadSwapLink } from "./monad.js";
 
 const RPC_URL = "https://ethereum-rpc.publicnode.com/2376b275d18176b907569c0db67d2918a323d0b2a598dd1dee4fd49d2e4865ce";
 const KYBER_URL = "https://aggregator-api.kyberswap.com/ethereum/api/v1/routes";
@@ -60,6 +61,7 @@ const els = {
   fairValue: document.querySelector("#fairValueMetric"),
   swapLink: document.querySelector("#swapLink"),
   swapLinkSol: document.querySelector("#swapLinkSol"),
+  swapLinkMon: document.querySelector("#swapLinkMon"),
   discountHero: document.querySelector("#discountHero"),
   discount: document.querySelector("#discountMetric"),
   discountBestChain: document.querySelector("#discountBestChain"),
@@ -75,6 +77,11 @@ const els = {
   buySolDisc: document.querySelector("#buySolDisc"),
   buySolPrice: document.querySelector("#buySolPrice"),
   buySolSub: document.querySelector("#buySolSub"),
+  buyChainMon: document.querySelector("#buyChainMon"),
+  buyMonBadge: document.querySelector("#buyMonBadge"),
+  buyMonDisc: document.querySelector("#buyMonDisc"),
+  buyMonPrice: document.querySelector("#buyMonPrice"),
+  buyMonSub: document.querySelector("#buyMonSub"),
   discountSource: document.querySelector("#discountSource"),
   discountUpdated: document.querySelector("#discountUpdated"),
 };
@@ -363,6 +370,7 @@ function renderBuyChainCard(entry, bestEntry, cardEl, badgeEl, discEl, priceEl, 
   }
 
   const isBest = bestEntry && entry.chain === bestEntry.chain;
+  const lowLiq = !isBest && Number.isFinite(entry.discount) && entry.discount < -0.5;
   cardEl.classList.toggle("best", Boolean(isBest));
   cardEl.classList.remove("unavailable");
 
@@ -372,6 +380,9 @@ function renderBuyChainCard(entry, bestEntry, cardEl, badgeEl, discEl, priceEl, 
   } else if (entry.isFallback && !bestEntry?.isFallback) {
     badgeEl.className = "chain-badge spot";
     badgeEl.textContent = "Spot";
+  } else if (lowLiq) {
+    badgeEl.className = "chain-badge err";
+    badgeEl.textContent = "Low liq";
   } else if (bestEntry && Number.isFinite(entry.discount) && Number.isFinite(bestEntry.discount)) {
     const diffPts = (entry.discount - bestEntry.discount) * 100;
     badgeEl.className = "chain-badge diff";
@@ -381,11 +392,14 @@ function renderBuyChainCard(entry, bestEntry, cardEl, badgeEl, discEl, priceEl, 
     badgeEl.textContent = "--";
   }
 
-  discEl.textContent = formatPercent(entry.discount * 100);
+  discEl.textContent = lowLiq ? "Low liq" : formatPercent(entry.discount * 100);
+  discEl.title = Number.isFinite(entry.discount) ? formatPercent(entry.discount * 100) : "";
   setSigned(discEl, entry.discount);
-  priceEl.textContent = `${formatAmount(entry.price, 5)} apxUSD/apyUSD`;
+  priceEl.textContent = lowLiq && entry.price > 100 ? ">100 apxUSD/apyUSD" : `${formatAmount(entry.price, 5)} apxUSD/apyUSD`;
+  priceEl.title = `${formatAmount(entry.price, 5)} apxUSD/apyUSD`;
   const outTxt = Number.isFinite(entry.out) ? `${formatAmount(entry.out, 2)} apyUSD` : "Spot";
   subEl.textContent = `${outTxt} · ${entry.source}`;
+  subEl.title = subEl.textContent;
 }
 
 function renderDiscount() {
@@ -403,12 +417,15 @@ function renderDiscount() {
     els.buyChainCompare.hidden = false;
     const eth = d.chains?.ethereum || null;
     const sol = d.chains?.solana || null;
+    const mon = d.chains?.monad || null;
     renderBuyChainCard(eth, d, els.buyChainEth, els.buyEthBadge, els.buyEthDisc, els.buyEthPrice, els.buyEthSub);
     renderBuyChainCard(sol, d, els.buyChainSol, els.buySolBadge, els.buySolDisc, els.buySolPrice, els.buySolSub);
+    renderBuyChainCard(mon, d, els.buyChainMon, els.buyMonBadge, els.buyMonDisc, els.buyMonPrice, els.buyMonSub);
   }
-  if (els.swapLink && els.swapLinkSol) {
+  if (els.swapLink && els.swapLinkSol && els.swapLinkMon) {
     els.swapLink.classList.toggle("best", d.chain === "ethereum");
     els.swapLinkSol.classList.toggle("best", d.chain === "solana");
+    els.swapLinkMon.classList.toggle("best", d.chain === "monad");
   }
   document.querySelector("#discountRows").hidden = false;
   document.querySelector("#dPrice").textContent = formatAmount(d.price, 5);
@@ -424,14 +441,16 @@ function publishDiscount(comparison, redeemRate, amount) {
   const attach = (entry) => (entry ? { ...entry, discount: 1 - entry.price / gross } : null);
   const eth = attach(comparison.eth);
   const sol = attach(comparison.sol);
-  const best = comparison.best.chain === "solana" ? sol : eth;
+  const mon = attach(comparison.monad);
+  const chains = { ethereum: eth, solana: sol, monad: mon };
+  const best = chains[comparison.best.chain];
   lastDiscount = {
     ...best,
     redeemRate,
     gross,
     amount,
     time: Date.now(),
-    chains: { ethereum: eth, solana: sol },
+    chains,
   };
   els.discountHero.classList.remove("error");
   renderDiscount();
@@ -474,12 +493,14 @@ async function calculate() {
   const input = Number(amountText);
   els.swapLink.href = swapLink(amountText);
   if (els.swapLinkSol) els.swapLinkSol.href = jupiterSwapLink("buy");
+  if (els.swapLinkMon) els.swapLinkMon.href = monadSwapLink("buy");
   setLoading(true);
   if (!Number.isFinite(latestNativeApy)) loadNativeApy().catch(() => {});
 
-  const [ethR, solR, fairR, rateR] = await Promise.allSettled([
+  const [ethR, solR, monR, fairR, rateR] = await Promise.allSettled([
     fetchEthereumBuyQuote(amountInWei, input),
     fetchSolanaBuyQuote(input),
+    fetchMonadBuyQuote(input),
     fetchQuote(ethers.parseUnits(String(FAIR_REF_APX), TOKENS.apxUSD.decimals), TOKENS.USDC),
     getRedeemRate(),
   ]);
@@ -498,7 +519,8 @@ async function calculate() {
 
     const ethQuote = ethR.status === "fulfilled" ? ethR.value : null;
     const solQuote = solR.status === "fulfilled" ? solR.value : null;
-    const comparison = pickBestBuyChain(ethQuote, solQuote);
+    const monQuote = monR.status === "fulfilled" ? monR.value : null;
+    const comparison = pickBestBuyChain([ethQuote, solQuote, monQuote]);
     if (comparison) publishDiscount(comparison, redeemRate, input); else discountError();
 
     const best = comparison?.best;
@@ -562,7 +584,7 @@ window.addEventListener("apyx:curve", () => {
   lastDiscount.gross = gross;
   lastDiscount.discount = 1 - lastDiscount.price / gross;
   if (lastDiscount.chains) {
-    for (const key of ["ethereum", "solana"]) {
+    for (const key of ["ethereum", "solana", "monad"]) {
       const entry = lastDiscount.chains[key];
       if (entry && Number.isFinite(entry.price)) {
         entry.discount = 1 - entry.price / gross;

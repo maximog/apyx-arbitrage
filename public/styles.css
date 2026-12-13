@@ -1021,7 +1021,7 @@ h1 {
 
 .chain-compare {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-top: 12px;
 }
@@ -1030,7 +1030,7 @@ h1 {
   display: grid;
   gap: 4px;
   min-width: 0;
-  padding: 12px 14px;
+  padding: 11px 12px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 10px;
   background: rgba(8, 8, 8, 0.62);
@@ -1084,7 +1084,7 @@ h1 {
 .discount-main .chain-disc {
   color: var(--white);
   font-family: "SF Mono", "Roboto Mono", ui-monospace, monospace;
-  font-size: 1.24rem;
+  font-size: 1.14rem;
   font-weight: 800;
   line-height: 1.15;
 }
@@ -1093,7 +1093,7 @@ h1 {
 .chain-rate {
   color: rgba(244, 244, 244, 0.86);
   font-family: "SF Mono", "Roboto Mono", ui-monospace, monospace;
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   font-weight: 700;
 }
 .chain-sub {
@@ -1107,7 +1107,7 @@ h1 {
 
 .swap-links {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-top: 14px;
 }
