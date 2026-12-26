@@ -335,11 +335,11 @@ async function kyberRoute(tokenIn, tokenOut, amountIn) {
 }
 
 async function fetchQuotes(totalAmount) {
-  const cap = Math.max(50_000, Math.min(300_000, Math.ceil(totalAmount / 50_000) * 50_000 || 150_000));
-  const step = cap <= 100_000 ? 25_000 : 50_000;
+  const realTotal = totalAmount > 0 ? Math.round(totalAmount) : 150_000;
+  const step = realTotal <= 100_000 ? 25_000 : 50_000;
   const sizes = [];
-  for (let s = step; s <= cap; s += step) sizes.push(s);
-  if (!sizes.length) sizes.push(50_000);
+  for (let s = step; s < realTotal - 1000; s += step) sizes.push(s);
+  sizes.push(realTotal);
 
   const buyPromises = sizes.map((size) =>
     kyberRoute(APX, APY_TOKEN, size).then((apyOut) => ({ size, apyOut })).catch(() => null),
@@ -553,10 +553,10 @@ function renderWaitChart(selectedUnlock, morphoMarket, driftOn) {
   const linePath = pts.map((p, i) => `${i === 0 ? "M" : "L"}${X(p.d).toFixed(1)},${Y(p.saved).toFixed(1)}`).join(" ");
   s += `<path d="${linePath}" fill="none" stroke="${BLUE}" stroke-width="2.5"/>`;
 
-  // Fee horizontal line
+  // Fee horizontal line (label on the left so it never collides with the BE crossing dot)
   const fy = Y(feeAmt);
   s += `<line x1="${ml}" x2="${W - mr}" y1="${fy}" y2="${fy}" stroke="${RED}" stroke-width="2" stroke-dasharray="6,4"/>`;
-  s += `<text x="${W - mr - 4}" y="${fy - 6}" text-anchor="end" font-size="11" font-weight="800" fill="${RED}" ${halo}>Early fee: ${num(feeAmt)} apxUSD</text>`;
+  s += `<text x="${ml + 6}" y="${fy - 6}" text-anchor="start" font-size="11" font-weight="800" fill="${RED}" ${halo}>Early fee: ${num(feeAmt)} apxUSD</text>`;
 
   // Vertical marker for actual remaining days
   const md = Math.min(maxD, selectedUnlock.daysLeft);
@@ -621,12 +621,15 @@ function render() {
     : [];
   const hurdleApy = mainMorpho ? mainMorpho.borrowApy : 0;
   const split = optimalArbSplit(ladder, hurdleApy);
+  const fmtK = (v) => `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k`;
   if (ladder.length && mainMorpho) {
-    $("vSplit").textContent = split.arbAmount > 0
-      ? `${num(split.arbAmount / 1000)}k Arb · ${num(split.repayAmount / 1000)}k Repay`
-      : "Repay all";
+    $("vSplit").textContent = split.arbAmount > 0 && split.repayAmount > 0
+      ? `${fmtK(split.arbAmount)} Arb · ${fmtK(split.repayAmount)} Repay`
+      : split.arbAmount > 0
+        ? `Arb all (${fmtK(split.arbAmount)})`
+        : `Repay all (${fmtK(split.repayAmount)})`;
     $("vSplit").className = split.arbAmount > 0 ? "ok" : "blue";
-    $("vSplitSub").textContent = `Hurdle: ${pct(hurdleApy, 1)} (${mainMorpho.colSym}) · 20d arb gain ${snum(split.arbGain)} apxUSD`;
+    $("vSplitSub").textContent = `Of ${fmtK(split.total)} total unlocks · hurdle ${pct(hurdleApy, 1)} (${mainMorpho.colSym}) · 20d arb ${snum(split.arbGain)} apxUSD`;
   } else {
     $("vSplit").textContent = "--";
     $("vSplit").className = "";
