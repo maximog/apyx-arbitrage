@@ -1030,7 +1030,8 @@ h1 {
 .d-verdicts strong.ok { color: #1d7a46; }
 .d-verdicts strong.warn { color: #b4232c; }
 .d-verdicts strong.blue { color: #2b4bb3; }
-.d-click-rows tr[data-tid] { cursor: pointer; }
+.d-click-rows tr[data-tid],
+.d-click-rows tr[data-mid] { cursor: pointer; }
 .d-click-rows tr.selected-row { background: rgba(43, 75, 179, 0.08); }
 .d-toggle {
   padding: 5px 10px;

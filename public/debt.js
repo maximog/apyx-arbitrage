@@ -54,6 +54,7 @@ const state = {
   sol: "",
   loading: false,
   selectedTokenId: null,
+  selectedMarketId: null,
   driftOn: true,
   kAddApx: 17000,
   kNewApyPct: 11.0,
@@ -421,6 +422,10 @@ async function refresh() {
     if (state.unlocks.length && !state.unlocks.some((u) => u.tokenId === state.selectedTokenId)) {
       state.selectedTokenId = state.unlocks[0].tokenId;
     }
+    // Select highest borrow APY Morpho market by default
+    if (state.morpho.length && !state.morpho.some((m) => m.marketId === state.selectedMarketId)) {
+      state.selectedMarketId = state.morpho[0].marketId;
+    }
 
     const totalUnlocks = state.unlocks.reduce((s, u) => s + u.gross, 0);
     const q = await fetchQuotes(totalUnlocks || 150_000).catch(() => ({ buyQuotes: [], sellQuoteRate: NaN }));
@@ -455,10 +460,10 @@ function renderLadderChart(tranches, morphoList, kaminoMargApy) {
   const halo = `paint-order="stroke" stroke="#fbf9f3" stroke-width="5" stroke-linejoin="round"`;
 
   const refLines = [];
-  const mainMorpho = morphoList.find((m) => m.colSym === "apyUSD") || morphoList[0];
-  const ptMorpho = morphoList.find((m) => m.colSym.startsWith("PT-"));
-  if (mainMorpho) refLines.push({ label: `${mainMorpho.colSym} borrow`, val: mainMorpho.borrowApy, color: RED, dash: "" });
-  if (ptMorpho) refLines.push({ label: "PT-feb borrow", val: ptMorpho.borrowApy, color: AMBER, dash: "5,4" });
+  const targetMorpho = morphoList.find((m) => m.marketId === state.selectedMarketId) || morphoList[0];
+  const otherMorpho = morphoList.find((m) => targetMorpho && m.marketId !== targetMorpho.marketId);
+  if (targetMorpho) refLines.push({ label: `${targetMorpho.colSym.startsWith("PT-") ? "PT-feb" : targetMorpho.colSym} borrow (target)`, val: targetMorpho.borrowApy, color: RED, dash: "" });
+  if (otherMorpho) refLines.push({ label: `${otherMorpho.colSym.startsWith("PT-") ? "PT-feb" : otherMorpho.colSym} borrow`, val: otherMorpho.borrowApy, color: AMBER, dash: "5,4" });
   if (Number.isFinite(kaminoMargApy) && kaminoMargApy > 0) refLines.push({ label: "Kamino marginal", val: kaminoMargApy, color: GREEN, dash: "3,3" });
 
   const maxX = tranches[tranches.length - 1].to;
@@ -475,7 +480,7 @@ function renderLadderChart(tranches, morphoList, kaminoMargApy) {
     s += `<text x="${ml - 6}" y="${yy + 4}" text-anchor="end" font-size="11" fill="${MUTED}">${(ty * 100).toFixed(0)}%</text>`;
   }
 
-  const hurdle = mainMorpho ? mainMorpho.borrowApy : Infinity;
+  const hurdle = targetMorpho ? targetMorpho.borrowApy : Infinity;
   for (const t of tranches) {
     const x0 = X(t.from) + 4;
     const x1 = X(t.to) - 4;
@@ -589,7 +594,7 @@ function render() {
     return;
   }
 
-  const mainMorpho = state.morpho.find((m) => m.colSym === "apyUSD") || state.morpho[0] || null;
+  const mainMorpho = state.morpho.find((m) => m.marketId === state.selectedMarketId) || state.morpho[0] || null;
   const selUnlock = state.unlocks.find((u) => u.tokenId === state.selectedTokenId) || state.unlocks[0] || null;
 
   // 1. Verdict strip
@@ -675,8 +680,9 @@ function render() {
   // 3. Live positions table
   const pRows = [];
   for (const m of state.morpho) {
-    pRows.push(`<tr>
-      <td><strong>Morpho</strong> ${m.pair}</td>
+    const sel = mainMorpho && mainMorpho.marketId === m.marketId;
+    pRows.push(`<tr class="${sel ? "selected-row" : ""}" data-mid="${m.marketId}">
+      <td><strong>Morpho</strong> ${m.pair}${sel ? ' <span class="tag">selected</span>' : ""}</td>
       <td>${num(m.coll, 0)} ${m.colSym} <small>${usd(m.collUsd)}</small></td>
       <td>${num(m.borrow, 0)} ${m.loanSym} <small>${usd(m.borrowUsd)}</small></td>
       <td>HF ${m.hf ? m.hf.toFixed(4) : "--"} <small>LLTV ${pct(m.lltv, 1)}</small></td>
@@ -731,7 +737,7 @@ function render() {
     </tr>`);
   }
 
-  if (mainMorpho && Number.isFinite(state.sellQuoteRate)) {
+  if (mainMorpho && mainMorpho.colSym === "apyUSD" && Number.isFinite(state.sellQuoteRate)) {
     const repayTot = state.unlocks.reduce((s, u) => s + u.gross, 0) || 0;
     const remDebt = Math.max(0, mainMorpho.borrow - repayTot);
     const reqApy = mainMorpho.oracleRate > 0 ? (mainMorpho.hf * remDebt / mainMorpho.lltv) / mainMorpho.oracleRate : 0;
@@ -801,6 +807,12 @@ function initDebtTab() {
     const tr = e.target.closest("tr[data-tid]");
     if (!tr) return;
     state.selectedTokenId = tr.dataset.tid;
+    render();
+  });
+  $("dPosRows")?.addEventListener("click", (e) => {
+    const tr = e.target.closest("tr[data-mid]");
+    if (!tr) return;
+    state.selectedMarketId = tr.dataset.mid;
     render();
   });
   $("dKAdd")?.addEventListener("input", () => {
