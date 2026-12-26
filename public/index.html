@@ -33,6 +33,7 @@
       <nav class="tabs" role="tablist" aria-label="Direction">
         <button class="tab" id="tabBuy" type="button" role="tab" aria-selected="true" aria-controls="paneBuy" data-hash="">Buy apyUSD <small>apxUSD → apyUSD · arbitrage</small></button>
         <button class="tab" id="tabSell" type="button" role="tab" aria-selected="false" aria-controls="paneSell" data-hash="#sell">Sell apyUSD <small>apyUSD → apxUSD · exit cost</small></button>
+        <button class="tab" id="tabDebt" type="button" role="tab" aria-selected="false" aria-controls="paneDebt" data-hash="#debt">Debt &amp; Unlocks <small>Morpho · Kamino · queue</small></button>
       </nav>
 
       <div class="tab-pane" id="paneBuy" role="tabpanel" aria-labelledby="tabBuy">
@@ -512,6 +513,83 @@
         </section>
       </div>
 
+      <div class="tab-pane" id="paneDebt" role="tabpanel" aria-labelledby="tabDebt" hidden>
+        <section class="arb-panel debt-panel" aria-labelledby="debtTitle">
+          <div class="panel-copy">
+            <p class="kicker">Morpho Blue · Kamino · UnlockReceipt</p>
+            <h1 id="debtTitle">Debt &amp; Unlocks</h1>
+          </div>
+
+          <form class="d-wallet-form" id="dForm">
+            <label class="d-field">
+              <span>Ethereum wallet (Morpho + UnlockReceipt)</span>
+              <input id="dEvmWallet" type="text" placeholder="0x…" autocomplete="off" spellcheck="false" />
+            </label>
+            <label class="d-field">
+              <span>Solana wallet (Kamino Apyx Market)</span>
+              <input id="dSolWallet" type="text" placeholder="Solana address…" autocomplete="off" spellcheck="false" />
+            </label>
+            <button class="quote-button" type="submit"><span>Load positions</span></button>
+          </form>
+          <p class="d-status" id="dStatus">Wallets stay local in your browser (localStorage).</p>
+        </section>
+
+        <section class="cp-panel" aria-label="Debt and unlocks planner">
+          <div id="dEmptyState" class="d-empty">
+            <p>Enter your Ethereum and/or Solana wallet above and click <strong>Load positions</strong> to fetch live Morpho, Kamino, and UnlockReceipt data.</p>
+          </div>
+
+          <div id="dContent" hidden>
+            <div class="cp-cards d-verdicts">
+              <div class="cp-card"><span>Early unlock verdict</span><strong id="vUnlock">--</strong><em id="vUnlockSub">--</em></div>
+              <div class="cp-card"><span>Optimal split (arb vs repay)</span><strong id="vSplit">--</strong><em id="vSplitSub">--</em></div>
+              <div class="cp-card accent"><span>Kamino rotation</span><strong id="vKamino">--</strong><em id="vKaminoSub">--</em></div>
+            </div>
+
+            <div class="cp-chart-head"><h3>Pending on-chain unlocks <small>(click a row to evaluate)</small></h3></div>
+            <div class="cp-table-wrap compact">
+              <table class="cp-table d-click-rows">
+                <thead><tr><th>Receipt</th><th>Gross</th><th>Matures</th><th>Claim fee today</th><th>Implied early rate</th><th>Net if claimed now</th></tr></thead>
+                <tbody id="dUnlockRows"></tbody>
+              </table>
+            </div>
+
+            <div class="cp-chart-head"><h3>Live debt positions</h3></div>
+            <div class="cp-table-wrap compact">
+              <table class="cp-table">
+                <thead><tr><th>Market</th><th>Collateral</th><th>Debt</th><th>HF / LTV</th><th>Utilization</th><th>Borrow APY</th></tr></thead>
+                <tbody id="dPosRows"></tbody>
+              </table>
+            </div>
+
+            <div class="cp-chart-head"><h3>Marginal APY ladder <small>(20d buy-at-discount arb vs debt rates)</small></h3></div>
+            <div class="cp-chart" id="dLadderChart"></div>
+            <p class="cp-axis">Tranche size (apxUSD) · <span class="lg lg-opp">beats Morpho borrow</span> <span class="lg lg-b">below hurdle → repay</span></p>
+
+            <div class="cp-chart-head">
+              <h3>Cumulative borrow saved vs early-unlock fee</h3>
+              <button class="d-toggle" id="dDriftToggle" type="button" aria-pressed="true">IRM drift: ON</button>
+            </div>
+            <div class="cp-chart" id="dWaitChart"></div>
+            <p class="cp-axis">Days · <span class="lg lg-b">interest saved</span> <span class="lg lg-r">early-unlock fee</span></p>
+
+            <div class="cp-chart-head">
+              <h3>Scenario comparison</h3>
+              <div class="d-k-inputs">
+                <label>Kamino +apxUSD <input id="dKAdd" type="number" min="0" step="500" value="17000" /></label>
+                <label>New borrow APY % <input id="dKRate" type="number" min="0" step="0.01" value="9.86" /></label>
+              </div>
+            </div>
+            <div class="cp-table-wrap">
+              <table class="cp-table">
+                <thead><tr><th>Scenario</th><th>Net vs baseline</th><th>Break-even / LTV</th><th>Buffer / Discount</th><th>Verdict</th></tr></thead>
+                <tbody id="dScenarioRows"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
+
       <footer class="site-footer">
         Developed by
         <a href="https://x.com/ArabeBluechip" target="_blank" rel="noopener noreferrer">@ArabeBluechip</a>
@@ -527,5 +605,6 @@
     <script type="module" src="./app.js"></script>
     <script type="module" src="./analysis.js"></script>
     <script type="module" src="./sell.js"></script>
+    <script type="module" src="./debt.js"></script>
   </body>
 </html>
