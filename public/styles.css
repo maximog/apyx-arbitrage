@@ -997,7 +997,62 @@ h1 {
 .cp-table tr.lim-row { background: #f5f7fc; color: #5b6475; }
 .lg-opp { background: rgba(29,122,70,.14); color: #1d7a46; }
 
+.d-wallet-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 12px;
+  align-items: end;
+  margin-top: 16px;
+}
+.d-field {
+  display: grid;
+  gap: 6px;
+}
+.d-field span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: rgba(244, 244, 244, 0.68);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.d-field input {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(8, 8, 8, 0.65);
+  color: var(--white);
+  font: 600 0.88rem ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.d-field input:focus { outline: 2px solid var(--red); outline-offset: 1px; }
+.d-status { margin: 10px 0 0; font-size: 0.78rem; color: rgba(244, 244, 244, 0.56); }
+.d-empty { padding: 28px 18px; text-align: center; color: #5b6475; font-size: 0.9rem; }
+.d-verdicts strong.ok { color: #1d7a46; }
+.d-verdicts strong.warn { color: #b4232c; }
+.d-verdicts strong.blue { color: #2b4bb3; }
+.d-click-rows tr[data-tid] { cursor: pointer; }
+.d-click-rows tr.selected-row { background: rgba(43, 75, 179, 0.08); }
+.d-toggle {
+  padding: 5px 10px;
+  border: 1px solid #d6d9e2;
+  border-radius: 8px;
+  background: #f0f1f4;
+  color: #5b6475;
+  font: 750 0.76rem Inter, ui-sans-serif, system-ui, sans-serif;
+  cursor: pointer;
+}
+.d-toggle[aria-pressed="true"] { background: #2b4bb3; border-color: #2b4bb3; color: #fff; }
+.d-k-inputs { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.d-k-inputs label { display: inline-flex; align-items: center; gap: 6px; font-size: 0.76rem; font-weight: 700; color: #5b6475; }
+.d-k-inputs input { width: 88px; padding: 5px 7px; border: 1px solid #d6d9e2; border-radius: 6px; font: 700 0.8rem Inter, sans-serif; color: #14213d; }
+.cp-table td.pos { color: #1d7a46; font-weight: 800; }
+.cp-table td.neg { color: #b4232c; font-weight: 800; }
+@media (max-width: 820px) {
+  .d-wallet-form { grid-template-columns: 1fr; }
+}
+
 /* ---------- Multi-chain comparison (Ethereum vs Solana) ---------- */
+
 .discount-label {
   display: flex;
   align-items: center;

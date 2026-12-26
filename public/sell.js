@@ -585,20 +585,26 @@ function activate(tabId, push) {
   if (tabId === "tabSell") {
     if (!started || !state.updated || Date.now() - state.updated.getTime() > REFRESH_MS) { started = true; refresh(); }
     render();
+  } else if (tabId === "tabDebt") {
+    window.dispatchEvent(new Event("debt-tab-shown"));
   } else {
     window.dispatchEvent(new Event("resize")); // let the buy-side charts re-measure after being hidden
   }
 }
 const sellVisible = () => !$("paneSell").hidden && document.visibilityState === "visible";
+const TAB_ORDER = ["tabBuy", "tabSell", "tabDebt"];
+const tabFromHash = () => (location.hash === "#sell" ? "tabSell" : location.hash === "#debt" ? "tabDebt" : "tabBuy");
 
 document.querySelectorAll(".tab").forEach((t) => {
   t.addEventListener("click", () => activate(t.id, true));
   t.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    const next = t.id === "tabBuy" ? "tabSell" : "tabBuy"; activate(next, true); $(next).focus();
+    const i = TAB_ORDER.indexOf(t.id);
+    const next = TAB_ORDER[(i + (e.key === "ArrowRight" ? 1 : TAB_ORDER.length - 1)) % TAB_ORDER.length];
+    activate(next, true); $(next).focus();
   });
 });
-window.addEventListener("hashchange", () => activate(location.hash === "#sell" ? "tabSell" : "tabBuy", false));
+window.addEventListener("hashchange", () => activate(tabFromHash(), false));
 
 // ---------- inputs ----------
 let debounce;
@@ -623,4 +629,4 @@ let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTime
 setInterval(() => { if (sellVisible() && !loading) refresh(); }, REFRESH_MS);
 document.addEventListener("visibilitychange", () => { if (sellVisible() && state.updated && Date.now() - state.updated.getTime() > REFRESH_MS) refresh(); });
 
-activate(location.hash === "#sell" ? "tabSell" : "tabBuy", false);
+activate(tabFromHash(), false);
