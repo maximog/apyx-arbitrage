@@ -56,7 +56,8 @@ const state = {
   selectedTokenId: null,
   driftOn: true,
   kAddApx: 17000,
-  kNewApyPct: 9.86,
+  kNewApyPct: 11.0,
+  kRateTouched: false,
   curve: { ...DEFAULT_CURVE },
   vaultFee: DEFAULT_VAULT_FEE,
   grossRate: 1.48,
@@ -399,7 +400,15 @@ async function refresh() {
     if (validSol) {
       tasks.push(
         fetchKaminoPosition(sol)
-          .then((k) => { state.kamino = k; })
+          .then((k) => {
+            state.kamino = k;
+            if (k && !state.kRateTouched) {
+              const est = +((k.apxDebtApy * 100) + 1.0).toFixed(2);
+              state.kNewApyPct = est;
+              const inp = $("dKRate");
+              if (inp) inp.value = String(est);
+            }
+          })
           .catch((e) => state.errors.push(`Kamino: ${e.message}`)),
       );
     } else {
@@ -440,9 +449,10 @@ function renderLadderChart(tranches, morphoList, kaminoMargApy) {
     return;
   }
 
-  const W = Math.max(360, el.clientWidth || 720), H = 250;
-  const ml = 50, mr = 20, mt = 20, mb = 36;
+  const W = Math.max(360, el.clientWidth || 720), H = 260;
+  const ml = 50, mr = 24, mt = 28, mb = 36;
   const pw = W - ml - mr, ph = H - mt - mb;
+  const halo = `paint-order="stroke" stroke="#fbf9f3" stroke-width="5" stroke-linejoin="round"`;
 
   const refLines = [];
   const mainMorpho = morphoList.find((m) => m.colSym === "apyUSD") || morphoList[0];
@@ -476,14 +486,14 @@ function renderLadderChart(tranches, morphoList, kaminoMargApy) {
     const fill = wins ? "rgba(29,122,70,0.82)" : "rgba(43,75,179,0.28)";
     const stroke = wins ? GREEN : BLUE;
     s += `<rect x="${x0}" y="${Math.min(y0, yBase)}" width="${bw}" height="${Math.max(2, Math.abs(yBase - y0))}" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`;
-    s += `<text x="${x0 + bw / 2}" y="${Math.min(y0, yBase) - 5}" text-anchor="middle" font-size="11" font-weight="700" fill="${wins ? GREEN : NAVY}">${(t.marginalApy * 100).toFixed(1)}%</text>`;
-    s += `<text x="${x0 + bw / 2}" y="${H - 12}" text-anchor="middle" font-size="10.5" fill="${MUTED}">${Math.round(t.from / 1000)}–${Math.round(t.to / 1000)}k</text>`;
+    s += `<text x="${x0 + bw / 2}" y="${Math.min(y0, yBase) - 6}" text-anchor="middle" font-size="11.5" font-weight="800" fill="${wins ? GREEN : NAVY}" ${halo}>${(t.marginalApy * 100).toFixed(1)}%</text>`;
+    s += `<text x="${x0 + bw / 2}" y="${H - 12}" text-anchor="middle" font-size="11" font-weight="600" fill="${MUTED}">${Math.round(t.from / 1000)}–${Math.round(t.to / 1000)}k</text>`;
   }
 
   for (const r of refLines) {
     const yy = Y(r.val);
     s += `<line x1="${ml}" x2="${W - mr}" y1="${yy}" y2="${yy}" stroke="${r.color}" stroke-width="2" ${r.dash ? `stroke-dasharray="${r.dash}"` : ""}/>`;
-    s += `<text x="${W - mr - 2}" y="${yy - 5}" text-anchor="end" font-size="10.5" font-weight="700" fill="${r.color}">${r.label} ${(r.val * 100).toFixed(1)}%</text>`;
+    s += `<text x="${W - mr - 4}" y="${yy - 6}" text-anchor="end" font-size="11" font-weight="800" fill="${r.color}" ${halo}>${r.label} ${(r.val * 100).toFixed(1)}%</text>`;
   }
 
   s += `</svg>`;
@@ -499,9 +509,10 @@ function renderWaitChart(selectedUnlock, morphoMarket, driftOn) {
   }
 
   const maxD = Math.max(1, Math.min(20, Math.ceil(selectedUnlock.daysLeft * 1.4)));
-  const W = Math.max(360, el.clientWidth || 720), H = 230;
-  const ml = 56, mr = 20, mt = 20, mb = 32;
+  const W = Math.max(360, el.clientWidth || 720), H = 240;
+  const ml = 56, mr = 24, mt = 28, mb = 32;
   const pw = W - ml - mr, ph = H - mt - mb;
+  const halo = `paint-order="stroke" stroke="#fbf9f3" stroke-width="5" stroke-linejoin="round"`;
 
   const pts = [];
   const feeAmt = selectedUnlock.fee;
@@ -545,19 +556,19 @@ function renderWaitChart(selectedUnlock, morphoMarket, driftOn) {
   // Fee horizontal line
   const fy = Y(feeAmt);
   s += `<line x1="${ml}" x2="${W - mr}" y1="${fy}" y2="${fy}" stroke="${RED}" stroke-width="2" stroke-dasharray="6,4"/>`;
-  s += `<text x="${W - mr - 2}" y="${fy - 5}" text-anchor="end" font-size="10.5" font-weight="700" fill="${RED}">Early fee: ${num(feeAmt)} apxUSD</text>`;
+  s += `<text x="${W - mr - 4}" y="${fy - 6}" text-anchor="end" font-size="11" font-weight="800" fill="${RED}" ${halo}>Early fee: ${num(feeAmt)} apxUSD</text>`;
 
   // Vertical marker for actual remaining days
   const md = Math.min(maxD, selectedUnlock.daysLeft);
   const mx = X(md);
   s += `<line x1="${mx}" x2="${mx}" y1="${mt}" y2="${H - mb}" stroke="${NAVY}" stroke-width="1.5" stroke-dasharray="3,3"/>`;
-  s += `<text x="${mx}" y="${mt - 4}" text-anchor="middle" font-size="10" font-weight="700" fill="${NAVY}">Matures (${selectedUnlock.daysLeft.toFixed(1)}d)</text>`;
+  s += `<text x="${mx}" y="${mt - 8}" text-anchor="middle" font-size="10.5" font-weight="700" fill="${NAVY}" ${halo}>Matures (${selectedUnlock.daysLeft.toFixed(1)}d)</text>`;
 
   // Crossing point
   const cross = pts.find((p) => p.saved >= feeAmt);
   if (cross) {
     s += `<circle cx="${X(cross.d)}" cy="${Y(cross.saved)}" r="4.5" fill="${GREEN}"/>`;
-    s += `<text x="${X(cross.d)}" y="${Y(cross.saved) - 9}" text-anchor="middle" font-size="10" font-weight="700" fill="${GREEN}">BE ${cross.d.toFixed(1)}d</text>`;
+    s += `<text x="${X(cross.d)}" y="${Y(cross.saved) - 10}" text-anchor="middle" font-size="10.5" font-weight="800" fill="${GREEN}" ${halo}>BE ${cross.d.toFixed(1)}d</text>`;
   }
 
   s += `</svg>`;
@@ -795,6 +806,7 @@ function initDebtTab() {
     render();
   });
   $("dKRate")?.addEventListener("input", () => {
+    state.kRateTouched = true;
     const v = parseFloat($("dKRate").value);
     state.kNewApyPct = Number.isFinite(v) && v >= 0 ? v : 0;
     render();
